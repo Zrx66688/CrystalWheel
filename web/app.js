@@ -297,7 +297,7 @@ function loadCfg() {
       c.lookFlipX = !!c.lookFlipX;
       c.lookFlipY = !!c.lookFlipY;
       c.gyroLook = !!c.gyroLook;
-      c.gyroSens = clamp(+c.gyroSens || 1, 0.3, 3);
+      c.gyroSens = clamp(+c.gyroSens || 1, 0.05, 3);
       if (!HEX_RE.test(c.accent || '')) c.accent = DEFAULT_CFG.accent;
       if (!HEX_RE.test(c.accent2 || '')) c.accent2 = DEFAULT_CFG.accent2;
       if (!THEMES.some((t) => t.id === c.theme)) c.theme = 'custom';
@@ -680,7 +680,7 @@ function applyGyroAxes(ax, ay) {
   else if (ang === 270) { yaw = ax; pitch = ay; }
   else if (ang === 180) { yaw = -ay; pitch = ax; }
   else { yaw = ay; pitch = -ax; }
-  const s = clamp(+cfg.gyroSens || 1, 0.3, 3);
+  const s = clamp(+cfg.gyroSens || 1, 0.05, 3);
   gyroLookX = clamp((yaw / GYRO_YAW_SPAN) * s, -1, 1);
   gyroLookY = clamp((pitch / GYRO_PITCH_SPAN) * s, -1, 1);
   updateLookKnob(false);
@@ -2100,7 +2100,7 @@ function syncSettingsUI() {
   $('lookFlipY').checked = !!cfg.lookFlipY;
   $('gyroLook').checked = !!cfg.gyroLook;
   $('gyroSens').value = cfg.gyroSens;
-  $('gyroSensVal').textContent = (+cfg.gyroSens).toFixed(1);
+  $('gyroSensVal').textContent = (+cfg.gyroSens).toFixed(2).replace(/0$/, '');
   $('gyroSensRow').classList.toggle('off', !cfg.gyroLook);
   syncGyroCalBtns();
   const ap = $('accentPick'), ap2 = $('accent2Pick');
