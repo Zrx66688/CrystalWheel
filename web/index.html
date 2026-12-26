@@ -290,6 +290,12 @@
       <button id="openKeysBtn" type="button" class="set-link-btn"><span>按键映射 · 自定义按键</span><b>›</b></button>
       <div class="set-link-sub" id="keysSummary">全部默认 · 自定义 0 个</div>
     </div>
+
+    <div class="set-group">
+      <div class="set-title">软件更新</div>
+      <button id="checkUpdateBtn" type="button" class="set-link-btn"><span>检查更新</span><b>↻</b></button>
+      <div class="set-link-sub" id="updateStatus">启动时自动检查 · 仅新版本提醒</div>
+    </div>
     </div>
   </div>
   <div class="sheet-actions">
@@ -365,7 +371,8 @@
           <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
           <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
           <li><b>按键映射</b>：设置 → 功能按键，可把每个功能改成任意键盘键（字母 / 数字 / 方向键 / F1–F12 / 小键盘等）；主界面两个空位可自定义名字和按键；也可添加自定义文字按键（点按或按住）。</li>
-          <li><b>按键位置</b>：设置 → 功能按键 → 调整按键顺序，回到主界面后按住任意按键滑到另一个按键上即可交换位置（方向盘上方四键与中央按键互通），也可从「备选按键」拖入挂车连接、交互等；小屏设备会自动收起次要按键，配置不会丢失。</li>
+          <li><b>按键位置</b>：设置 → 功能按键 → 右侧「按键位置」里点「调整按键顺序」，回到主界面后按住任意按键滑到另一个按键上即可交换位置（方向盘上方四键与中央按键互通），也可从「备选按键」拖入挂车连接、交互等；小屏设备会自动收起次要按键，配置不会丢失。</li>
+          <li><b>检查更新</b>：设置 → 软件更新 → 检查更新。仅发布新 Release 时电脑端启动会自动提醒；同一 Release 内原地更新安装包时不会启动弹窗，需手动点检查更新，并会提示手机 APK 是否需要重装。</li>
         </ul>
       </div>
       <div class="tut-pane" data-step="3">
@@ -405,15 +412,33 @@
       </div>
       <div class="keys-col keys-tip-col">
         <div class="keys-col-h"><span>按键位置</span><small>像手机 App 一样拖动换位</small></div>
-        <div class="keys-tip">点下方「调整按键顺序」回到主界面，按住任意按键滑动到另一个按键上即可交换位置；方向盘上方四键与中央按键可互相拖放。点「备选按键」还能把挂车连接、交互、世界地图等加入界面；小屏设备会自动收起次要按键（已配置空位与自定义按键保留）。</div>
+        <button id="openOrderBtn" type="button" class="order-btn"><span>调整按键顺序</span><b>›</b></button>
+        <div class="keys-tip">点「调整按键顺序」回到主界面，按住任意按键滑动到另一个按键上即可交换位置；方向盘上方四键与中央按键可互相拖放。点「备选按键」还能把挂车连接、交互、世界地图等加入界面；小屏设备会自动收起次要按键（已配置空位与自定义按键保留）。</div>
       </div>
     </div>
   </div>
   <div class="sheet-foot">
     <span class="foot-tip">双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 灯光 / 定速 / 换挡 / 自定义等全部可改</span>
-    <button id="openOrderBtn" type="button" class="ghost-btn">调整按键顺序</button>
     <button id="resetKeys" type="button" class="ghost-btn">恢复默认映射</button>
     <button id="keysDone" type="button" class="primary-btn">完成</button>
+  </div>
+</section>
+
+<!-- 软件更新结果 -->
+<section id="updateSheet" class="sheet donate-sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title"><h3>检查更新</h3><span class="sheet-sub">电脑端与手机端安装情况</span></div>
+    <div class="sheet-head-r"><button class="sheet-close" data-close>关闭</button></div>
+  </div>
+  <div class="sheet-body donate-body">
+    <div class="upd-title" id="updTitle">正在检查…</div>
+    <div class="upd-detail" id="updDetail"></div>
+    <div class="upd-apk" id="updApk"></div>
+  </div>
+  <div class="sheet-foot">
+    <span class="foot-tip" id="updVer">当前版本 v1.7</span>
+    <button id="updOpenBtn" type="button" class="primary-btn">打开下载页</button>
+    <button class="ghost-btn" data-close>关闭</button>
   </div>
 </section>
 

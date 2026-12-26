@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import threading
@@ -15,6 +16,11 @@ import time
 import traceback
 import webbrowser
 from pathlib import Path
+
+try:
+    import update_check
+except ImportError:  # pragma: no cover
+    update_check = None
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter,
@@ -43,7 +49,7 @@ TUTORIAL_HTML = """
 · <b>转向灯</b>：方向盘左侧「左转灯」LB / 右侧「右转灯」RB。<br>
 · <b>方向盘上方快捷键</b>：与右侧「视野」对称的 2×2 四键，默认大灯 L、车道保持 Num0、喇叭 H（按住）、视角 9。<br>
 · <b>中央按键</b>：固定两行，依次为双闪、雨刷、手刹、短亮远光、爆闪灯、ACC 巡航，以及自定义按键；默认最后两格空位可自定义名字与按键。<br>
-· <b>按键换位</b>：手机端「设置 → 功能按键 → 调整按键顺序」进入主界面拖放模式，按住任意按键滑到另一个按键上即可交换位置（方向盘上方四键与中央按键互通）；右上角备选栏提供挂车连接 T、交互 Enter、点火熄火 E、世界地图 M、气喇叭 N、差速锁 V、升降车轴 U、仪表信息 I，也可「＋ 新增」自建备选按键，拖入界面替换任意按键；支持一键恢复默认；小屏设备会自动收起次要按键，配置不丢失。<br><br>
+· <b>按键换位</b>：手机端「设置 → 功能按键 → 右侧按键位置 → 调整按键顺序」进入主界面拖放模式，按住任意按键滑到另一个按键上即可交换位置（方向盘上方四键与中央按键互通）；右上角备选栏提供挂车连接 T、交互 Enter、点火熄火 E、世界地图 M、气喇叭 N、差速锁 V、升降车轴 U、仪表信息 I，也可「＋ 新增」自建备选按键，拖入界面替换任意按键；支持一键恢复默认；小屏设备会自动收起次要按键，配置不丢失。<br><br>
 
 <b style="color:#ffa1d6;font-size:14px">映射表（默认键位）</b><br>
 转向 = 左摇杆 X　油门 = RT　刹车 = LT　转向灯 = LB / RB　视野 = 右摇杆<br>
@@ -64,7 +70,8 @@ TUTORIAL_HTML = """
 <b style="color:#ffa1d6;font-size:14px">注意事项</b><br>
 · 双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 灯光 / 车道保持 / ACC / 挂车连接 T / 交互 Enter / 换挡 / 定速巡航走欧卡2 键盘快捷键，游戏窗口需保持焦点；键位不同可在手机端设置 → 功能按键里修改。<br>
 · 车辆仪表数据来自随附的 <b>scs-telemetry.dll</b>，程序会自动安装到游戏 bin/win_x64/plugins/，首次需重启一次欧卡2。<br>
-· 视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；键盘兼容模式下视野不可用。
+· 视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；键盘兼容模式下视野不可用。<br>
+· <b>版本更新</b>：电脑端启动会自动检查 GitHub，只有作者发布了新的 Release（版本号变大）时才弹窗提醒；同一 Release 内原地替换安装包不会在启动时打扰你，可点右上角「设置 → 检查更新」或托盘「检查更新」查看，并会明确告知手机 APK 是否需要重装。
 </div>
 """
 
@@ -265,6 +272,7 @@ class MainWindow(QMainWindow):
         self._notice = ""
         self._bc_resolved: bool | None = None
         self.tray: QSystemTrayIcon | None = None
+        self._ui_settings = self._load_ui_settings()
 
         self.setWindowTitle(APP_TITLE)
         scr = QApplication.primaryScreen().availableGeometry()
@@ -300,6 +308,10 @@ class MainWindow(QMainWindow):
         self._timer.start(40)
         self._refresh()
 
+        # 启动时自动检查更新（仅当作者发布了新 Release 才弹窗提醒）
+        if not os.environ.get("PW_UI_DEMO") and not os.environ.get("PW_UI_SHOT"):
+            QTimer.singleShot(1200, self._startup_check_async)
+
     # ---------------- 顶部 ----------------
     def _build_header(self) -> QHBoxLayout:
         bar = QHBoxLayout()
@@ -321,6 +333,11 @@ class MainWindow(QMainWindow):
         self.badge = QLabel("● 等待手机连接")
         self.badge.setObjectName("badge")
         bar.addWidget(self.badge)
+
+        btn_settings = QPushButton("设置")
+        btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_settings.clicked.connect(self._show_settings)
+        bar.addWidget(btn_settings)
 
         btn_donate = QPushButton("支持作者")
         btn_donate.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -580,6 +597,199 @@ class MainWindow(QMainWindow):
         lay.addLayout(foot)
         dlg.exec()
 
+    # ---------------- 更新检查 ----------------
+    def _ui_settings_path(self) -> Path:
+        base = getattr(self.srv, "DATA_DIR", None)
+        if not base:
+            base = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "Phonewheel"
+        return Path(base) / "settings.json"
+
+    def _load_ui_settings(self) -> dict:
+        p = self._ui_settings_path()
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+        return {"auto_check_update": True, "dismissed_update_tag": ""}
+
+    def _save_ui_settings(self) -> None:
+        p = self._ui_settings_path()
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(self._ui_settings, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:
+            self.srv.log("保存桌面设置失败: %r" % (exc,))
+
+    @staticmethod
+    def _local_tag() -> str:
+        if update_check is not None:
+            return str(update_check.baseline().get("tag") or "v1.7")
+        return "v1.7"
+
+    def _startup_check_async(self) -> None:
+        if update_check is None or self._quitting:
+            return
+        if not self._ui_settings.get("auto_check_update", True):
+            return
+
+        def work() -> None:
+            try:
+                res = update_check.startup_check()
+            except Exception:
+                res = None
+            if res and not self._quitting:
+                QTimer.singleShot(0, lambda: self._prompt_startup_update(res))
+
+        threading.Thread(target=work, name="pw-update-check", daemon=True).start()
+
+    def _prompt_startup_update(self, res: dict) -> None:
+        if self._quitting or not res.get("startup_prompt"):
+            return
+        tag = str(res.get("remote_tag") or "")
+        if tag and tag == self._ui_settings.get("dismissed_update_tag"):
+            return
+        mb = QMessageBox(self)
+        mb.setWindowTitle("Phonewheel 新版本提醒")
+        mb.setIcon(QMessageBox.Icon.Information)
+        mb.setText("发现新版本 %s（当前 %s）" % (tag, res.get("local_tag") or self._local_tag()))
+        mb.setInformativeText((res.get("detail") or "") + "\n\n是否现在打开下载页？")
+        b_open = mb.addButton("打开下载页", QMessageBox.ButtonRole.AcceptRole)
+        mb.addButton("稍后提醒", QMessageBox.ButtonRole.RejectRole)
+        b_never = mb.addButton("不再提示此版本", QMessageBox.ButtonRole.ResetRole)
+        mb.exec()
+        if mb.clickedButton() is b_open:
+            self._open_update_page(res.get("release_url"))
+        elif mb.clickedButton() is b_never:
+            self._ui_settings["dismissed_update_tag"] = tag
+            self._save_ui_settings()
+
+    def _open_update_page(self, url: str = "") -> None:
+        target = url or (update_check.RELEASE_URL if update_check else
+                         "https://github.com/Zrx66688/Phonewheel/releases/latest")
+        try:
+            webbrowser.open(target)
+        except Exception:
+            pass
+
+    def _show_settings(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("设置 · Phonewheel")
+        dlg.setStyleSheet("QDialog{background:#0a0709}QLabel{color:#dccbd4}"
+                          "QCheckBox{color:#dccbd4;font-size:12.5px}"
+                          "QPushButton#checkUpdBtn{background:rgba(255,161,214,.14);"
+                          "border:1px solid rgba(255,161,214,.6);color:#ffa1d6}")
+        dlg.resize(460, 240)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(12)
+
+        title = QLabel("软件更新设置")
+        title.setStyleSheet("color:#ffa1d6;font-size:15px;font-weight:700")
+        lay.addWidget(title)
+        ver = QLabel("当前版本：%s" % self._local_tag())
+        ver.setStyleSheet("color:#a58c98;font-size:12px")
+        lay.addWidget(ver)
+
+        cb = QCheckBox("启动时自动检查新版本（仅发布新 Release 时提醒）")
+        cb.setChecked(bool(self._ui_settings.get("auto_check_update", True)))
+        cb.toggled.connect(lambda on: (
+            self._ui_settings.__setitem__("auto_check_update", bool(on)),
+            self._save_ui_settings()))
+        lay.addWidget(cb)
+
+        tip = QLabel("同一 Release 内原地更新安装包时不会在启动时弹窗；\n"
+                     "可随时点「检查更新」查看电脑端与手机 APK 是否需要重装。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color:#8a7580;font-size:11.5px")
+        lay.addWidget(tip)
+
+        status = QLabel("")
+        status.setWordWrap(True)
+        status.setStyleSheet("color:#ffa1d6;font-size:12px")
+        lay.addWidget(status)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        btn_check = QPushButton("检查更新")
+        btn_check.setObjectName("checkUpdBtn")
+        btn_check.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_dl = QPushButton("打开下载页")
+        btn_dl.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close = QPushButton("关闭")
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        def do_check() -> None:
+            if update_check is None:
+                status.setText("当前程序缺少更新检查模块")
+                return
+            btn_check.setEnabled(False)
+            status.setText("正在检查更新…")
+
+            def work() -> None:
+                try:
+                    res = update_check.check()
+                except Exception as exc:
+                    res = {"ok": False, "title": "暂时无法检查更新",
+                           "detail": "检查更新失败：%s" % (exc,), "apk_hint": ""}
+                if not self._quitting:
+                    QTimer.singleShot(0, lambda: finish(res))
+
+            def finish(res: dict) -> None:
+                btn_check.setEnabled(True)
+                status.setText(res.get("title") or "")
+                self._show_update_dialog(res)
+
+            threading.Thread(target=work, name="pw-update-manual", daemon=True).start()
+
+        btn_check.clicked.connect(do_check)
+        btn_dl.clicked.connect(lambda: self._open_update_page())
+        btn_close.clicked.connect(dlg.accept)
+        row.addWidget(btn_check)
+        row.addWidget(btn_dl)
+        row.addWidget(btn_close)
+        lay.addLayout(row)
+        dlg.exec()
+
+    def _manual_check(self) -> None:
+        if update_check is None:
+            QMessageBox.information(self, "检查更新", "当前程序缺少更新检查模块。")
+            return
+        dlg = QMessageBox(self)
+        dlg.setWindowTitle("检查更新")
+        dlg.setIcon(QMessageBox.Icon.Information)
+        dlg.setText("正在检查更新…")
+        dlg.setStandardButtons(QMessageBox.StandardButton.NoButton)
+        dlg.show()
+        QApplication.processEvents()
+
+        def work() -> None:
+            try:
+                res = update_check.check()
+            except Exception as exc:
+                res = {"ok": False, "title": "暂时无法检查更新",
+                       "detail": "检查更新失败：%s" % (exc,), "apk_hint": ""}
+            if not self._quitting:
+                QTimer.singleShot(0, lambda: (dlg.accept(), self._show_update_dialog(res)))
+
+        threading.Thread(target=work, name="pw-update-tray", daemon=True).start()
+
+    def _show_update_dialog(self, res: dict) -> None:
+        text = (res.get("title") or "检查更新") + "\n\n" + (res.get("detail") or "")
+        apk_hint = res.get("apk_hint") or ""
+        if apk_hint:
+            text += "\n\n" + apk_hint
+        mb = QMessageBox(self)
+        mb.setWindowTitle("Phonewheel 检查更新")
+        mb.setIcon(QMessageBox.Icon.Information if res.get("ok") else QMessageBox.Icon.Warning)
+        mb.setText(text)
+        mb.setStandardButtons(QMessageBox.StandardButton.Close)
+        b_open = mb.addButton("打开下载页", QMessageBox.ButtonRole.ActionRole)
+        mb.exec()
+        if mb.clickedButton() is b_open:
+            self._open_update_page(res.get("release_url"))
+
     # ---------------- 托盘 ----------------
     def _build_tray(self) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -592,6 +802,8 @@ class MainWindow(QMainWindow):
                            "QMenu::item:selected{background:#38212f}")
         act_show = menu.addAction("显示主窗口")
         act_show.triggered.connect(self._show_normal)
+        act_update = menu.addAction("检查更新")
+        act_update.triggered.connect(self._manual_check)
         menu.addSeparator()
         act_quit = menu.addAction("退出程序")
         act_quit.triggered.connect(self._do_quit)

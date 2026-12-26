@@ -40,6 +40,11 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 import qrcode
 
+try:
+    import update_check
+except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
+    update_check = None
+
 APP_NAME = "Phonewheel"
 OLD_APP_NAME = "PocketWheel"
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -1962,6 +1967,20 @@ async def favicon(request: web.Request) -> web.StreamResponse:
     return web.Response(status=204)
 
 
+async def check_update_handler(request: web.Request) -> web.StreamResponse:
+    """手动检查更新（手机设置页调用）：返回电脑端与手机 APK 的更新建议。"""
+    if update_check is None:
+        return web.json_response({"ok": False, "title": "暂时无法检查更新",
+                                  "detail": "当前程序缺少更新检查模块。", "apk_hint": ""},
+                                 headers={"Cache-Control": "no-store"})
+    try:
+        data = await asyncio.to_thread(update_check.check)
+    except Exception as exc:
+        data = {"ok": False, "title": "暂时无法检查更新",
+                "detail": "检查更新失败：%s" % (exc,), "apk_hint": ""}
+    return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+
 # ---------------- 电脑端面板（仅本机 127.0.0.1） ----------------
 def qr_png(data: str) -> bytes:
     qr = qrcode.QRCode(border=2, box_size=8, error_correction=qrcode.constants.ERROR_CORRECT_M)
@@ -2166,6 +2185,7 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     https_app["hub"] = hub
     https_app.router.add_get("/", index_handler)
     https_app.router.add_get("/ws", ws_handler)
+    https_app.router.add_get("/api/check-update", check_update_handler)
     https_app.router.add_get("/favicon.ico", favicon)
     https_app.router.add_get("/{name}", web_handler)
 

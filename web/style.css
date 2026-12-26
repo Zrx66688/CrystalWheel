@@ -578,6 +578,12 @@ button{font-family:inherit}
 .donate-item{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px}
 .donate-item img{width:min(190px,36vw);max-height:44dvh;object-fit:contain;background:#fff;border-radius:12px;padding:4px}
 .donate-item figcaption{font-size:12px;color:var(--pink);font-weight:700}
+.upd-title{font-size:16px;font-weight:800;color:var(--pink);margin:6px 0 10px}
+.upd-detail{font-size:12.5px;color:var(--text2);line-height:1.75;text-align:left;
+  background:var(--s0);border:1px solid var(--line);border-radius:12px;padding:10px 12px;white-space:pre-line}
+.upd-apk{font-size:12px;color:var(--pink);line-height:1.6;margin-top:10px;text-align:left;
+  background:rgb(var(--pink-rgb) / .08);border:1px solid rgb(var(--pink-rgb) / .3);border-radius:11px;padding:8px 12px}
+.upd-apk:empty{display:none}
 .sheet-head{
   flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:11px 16px 10px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.015);
@@ -621,19 +627,20 @@ button{font-family:inherit}
 .pc-params{font-size:10px;color:var(--muted);margin-top:7px;font-family:Consolas,monospace;letter-spacing:.01em}
 .preset-card.active{border-color:rgb(var(--pink-rgb) / .6);background:rgb(var(--pink-rgb) / .08);box-shadow:0 0 18px rgb(var(--pink-rgb) / .12)}
 
-/* 设置：三列卡片式（每列独立纵向排布，互不撑高；窄屏自动回退网格） */
+/* 设置：宽屏三列紧凑排布；中窄屏用分栏瀑布流，避免卡片之间出现大片空白 */
 .set-body{display:flex;align-items:flex-start;gap:10px}
 .set-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:6px}
 @media (max-width:919px){
-  .set-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-content:start}
+  .set-body{display:block;columns:2;column-gap:10px;column-fill:balance}
   .set-col{display:contents}
 }
 .set-group{
-  margin:0;min-width:0;align-self:stretch;
+  margin:0 0 6px;min-width:0;align-self:stretch;display:inline-block;width:100%;vertical-align:top;
+  break-inside:avoid;-webkit-column-break-inside:avoid;
   background:linear-gradient(180deg,var(--s1),var(--s0));
   border:1px solid var(--line);border-radius:16px;padding:6px 12px 6px;
 }
-@media (max-width:919px){ .set-group{align-self:start} }
+@media (min-width:920px){ .set-group{margin-bottom:0} }
 .set-title{
   display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--text);letter-spacing:.1em;
   margin:0 0 4px;padding-bottom:3px;border-bottom:1px solid rgba(255,255,255,.055);font-weight:800;
@@ -788,6 +795,16 @@ button{font-family:inherit}
 .custom-list{display:flex;flex-direction:column;gap:5px}
 /* 按键顺序提示卡片 */
 .keys-tip-col{flex:none}
+.order-btn{
+  width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin:0 0 7px;padding:8px 12px;border-radius:10px;cursor:pointer;font-family:inherit;
+  background:linear-gradient(180deg,rgb(var(--pink-rgb) / .28),rgb(var(--pink-rgb) / .14));
+  border:1px solid rgb(var(--pink-rgb) / .62);color:var(--pink);
+  font-size:12.5px;font-weight:800;letter-spacing:.04em;
+  box-shadow:0 0 14px rgb(var(--pink-rgb) / .14);
+}
+.order-btn b{font-size:16px;line-height:1}
+.order-btn:active{transform:scale(.98)}
 .keys-tip{font-size:11px;color:var(--text3);line-height:1.65;padding:1px 2px}
 .keys-tip b{color:var(--pink);font-weight:700}
 .op-preview{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
@@ -950,7 +967,7 @@ button{font-family:inherit}
   .tut-list.two{columns:1}
 }
 @media (max-width:640px){
-  .set-body{grid-template-columns:1fr}
+  .set-body{columns:1}
   .tut-layout{flex-direction:column}
   .tut-nav{width:auto;flex-direction:row;border-right:none;border-bottom:1px solid var(--line);padding:8px 10px;gap:5px}
   .tut-tab{padding:7px 8px}

@@ -2169,6 +2169,32 @@ function openTutorial(firstRun) {
   el.dataset.mode = firstRun ? 'first' : 'view';
   renderTutorial();
 }
+async function checkUpdates() {
+  const status = $('updateStatus');
+  const title = $('updTitle'), detail = $('updDetail'), apk = $('updApk'), ver = $('updVer');
+  if (status) status.textContent = '正在检查更新…';
+  openSheet($('updateSheet'));
+  if (title) title.textContent = '正在检查更新…';
+  if (detail) detail.textContent = '正在连接 GitHub 获取最新版本信息…';
+  if (apk) apk.textContent = '';
+  try {
+    const r = await fetch('/api/check-update', { cache: 'no-store' });
+    const d = await r.json();
+    if (status) status.textContent = d.ok ? (d.has_update ? '有可用更新，点此查看' : '已是最新版本') : '暂时无法检查更新';
+    if (title) title.textContent = d.title || '检查更新';
+    if (detail) detail.textContent = d.detail || '';
+    if (apk) apk.textContent = d.apk_hint || '';
+    if (ver) {
+      ver.textContent = '当前版本 ' + (d.local_tag || 'v1.7');
+      ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/Phonewheel/releases/latest';
+    }
+  } catch (e) {
+    if (status) status.textContent = '网络不可用，暂时无法检查更新';
+    if (title) title.textContent = '暂时无法检查更新';
+    if (detail) detail.textContent = '请确认电脑能访问 GitHub 后重试。';
+    if (apk) apk.textContent = '';
+  }
+}
 function openSheet(el) {
   closeSheets();
   $('mask').classList.remove('hidden');
@@ -2188,6 +2214,8 @@ function closeSheets() {
   }
   const dn = $('donateSheet');
   if (dn) dn.classList.add('hidden');
+  const up = $('updateSheet');
+  if (up) up.classList.add('hidden');
 }
 
 function markCustom() {
@@ -2220,6 +2248,14 @@ function bindSettings() {
   if (kpOverlay) kpOverlay.addEventListener('click', (e) => { if (e.target === kpOverlay) closeKeyPicker(); });
   const openOrder = $('openOrderBtn');
   if (openOrder) openOrder.addEventListener('click', enterLayoutEdit);
+
+  const checkUpdateBtn = $('checkUpdateBtn');
+  if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', checkUpdates);
+  const updOpenBtn = $('updOpenBtn');
+  if (updOpenBtn) updOpenBtn.addEventListener('click', () => {
+    const url = $('updVer').dataset.url || 'https://github.com/Zrx66688/Phonewheel/releases/latest';
+    try { window.open(url, '_blank', 'noopener'); } catch (e) {}
+  });
 
   const tutBtn = $('tutorialBtn');
   if (tutBtn) tutBtn.addEventListener('click', () => openTutorial(false));
