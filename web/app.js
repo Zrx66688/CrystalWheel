@@ -1,0 +1,2004 @@
+/* Phonewheel · 掌舵 —— 手机端控制逻辑（左下虚拟方向盘 + 右下线性踏板 + 中央仪表盘 + 视野触控板） */
+(() => {
+'use strict';
+
+/* ================= 常量 ================= */
+// lock = 方向盘总行程（左右满舵合计），默认欧卡2 为 1080°；屏幕盘与游戏严格 1:1（每侧 ±lock/2）
+// 手指绕圆心转多少度，屏幕方向盘就转多少度，游戏里也转多少度；没有可变转向比，可绕多圈
+// deadzone / curve 保持 0 / 1.00 即严格线性对应；调大仅作柔化手感用
+const PRESETS = [
+  { id: 'standard', name: '标准', sub: '通用均衡 · 什么都好开',              lock: 900,  deadzone: 0, curve: 1.0,  pedalCurve: 1.0 },
+  { id: 'truck',    name: '卡车', sub: '欧卡 · 美卡 · 转向沉稳、小油门细腻',   lock: 1080, deadzone: 0, curve: 1.0,  pedalCurve: 1.0 },
+  { id: 'rally',    name: '拉力', sub: 'WRC · 尘埃 · 小幅打满、反打及时',      lock: 540,  deadzone: 0, curve: 1.0,  pedalCurve: 1.0 },
+  { id: 'track',    name: '赛道', sub: '神力科莎 · F1 · 精准细腻',             lock: 540,  deadzone: 0, curve: 1.0,  pedalCurve: 1.0 },
+  { id: 'offroad',  name: '越野', sub: '泥地碎石 · 大角度、转向幅度大',        lock: 900,  deadzone: 0, curve: 1.0,  pedalCurve: 1.0 },
+  { id: 'casual',   name: '轻松', sub: '地平线 · 极品飞车 · GTA · 轻盈好开',   lock: 720,  deadzone: 0, curve: 1.0,  pedalCurve: 1.0 },
+];
+// 界面配色风格：只影响手机端界面颜色，不影响游戏
+const THEMES = [
+  { id: 'sakura',  name: '樱粉', c1: '#ffa1d6', c2: '#c3b1ff' },
+  { id: 'rose',    name: '玫瑰', c1: '#ff8fb3', c2: '#ffc48f' },
+  { id: 'mint',    name: '薄荷', c1: '#8fe8c9', c2: '#8fd3ff' },
+  { id: 'sky',     name: '晴空', c1: '#8fc8ff', c2: '#b3a6ff' },
+  { id: 'champ',   name: '香槟', c1: '#ffd28f', c2: '#ff9fc4' },
+  { id: 'lilac',   name: '冰紫', c1: '#c7a6ff', c2: '#ff9fd6' },
+  { id: 'lime',    name: '青柠', c1: '#c6ef8f', c2: '#7fe0d0' },
+  { id: 'coral',   name: '珊瑚', c1: '#ff9f8f', c2: '#ffd08a' },
+];
+/* ---------- 键盘按键表（keyId 与服务端 KEY_DEFS 一一对应） ---------- */
+const KEY_GROUPS = [
+  { id: 'common', name: '常用' },
+  { id: 'letters', name: '字母' },
+  { id: 'digits', name: '数字' },
+  { id: 'fkeys', name: 'F 键' },
+  { id: 'others', name: '其他' },
+];
+const KEY_DEFS = {};
+function defKey(id, label, short, group) { KEY_DEFS[id] = { id, label, short: short || label, group }; }
+(function buildKeyDefs() {
+  [
+    ['Space', '空格', '空格'], ['Enter', '回车', 'Enter'], ['Escape', 'Esc', 'Esc'], ['Tab', 'Tab', 'Tab'],
+    ['Backspace', '退格', 'Bksp'], ['PageUp', 'Page Up', 'PgUp'], ['PageDown', 'Page Down', 'PgDn'],
+    ['Home', 'Home', 'Home'], ['End', 'End', 'End'], ['Insert', 'Insert', 'Ins'], ['Delete', 'Delete', 'Del'],
+    ['ArrowUp', '↑ 方向键', '↑'], ['ArrowDown', '↓ 方向键', '↓'], ['ArrowLeft', '← 方向键', '←'],
+    ['ArrowRight', '→ 方向键', '→'], ['CapsLock', 'CapsLock', 'Caps'],
+  ].forEach((a) => defKey(a[0], a[1], a[2], 'common'));
+  for (const ch of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') defKey('Key' + ch, ch, ch, 'letters');
+  for (const d of '1234567890') defKey('Digit' + d, d, d, 'digits');
+  for (let i = 1; i <= 12; i++) defKey('F' + i, 'F' + i, 'F' + i, 'fkeys');
+  [
+    ['Minus', '- 减号', '-'], ['Equal', '= 等号', '='], ['BracketLeft', '[ 左括号', '['], ['BracketRight', '] 右括号', ']'],
+    ['Semicolon', '; 分号', ';'], ['Quote', "' 引号", "'"], ['Backquote', '` 反引号', '`'], ['Backslash', '\\ 反斜杠', '\\'],
+    ['Comma', ', 逗号', ','], ['Period', '. 句号', '.'], ['Slash', '/ 斜杠', '/'],
+    ['Numpad0', '小键盘 0', 'Num0'], ['Numpad1', '小键盘 1', 'Num1'], ['Numpad2', '小键盘 2', 'Num2'], ['Numpad3', '小键盘 3', 'Num3'],
+    ['Numpad4', '小键盘 4', 'Num4'], ['Numpad5', '小键盘 5', 'Num5'], ['Numpad6', '小键盘 6', 'Num6'], ['Numpad7', '小键盘 7', 'Num7'],
+    ['Numpad8', '小键盘 8', 'Num8'], ['Numpad9', '小键盘 9', 'Num9'],
+    ['NumpadAdd', '小键盘 +', 'Num+'], ['NumpadSubtract', '小键盘 -', 'Num-'], ['NumpadMultiply', '小键盘 *', 'Num*'],
+    ['NumpadDivide', '小键盘 ÷', 'Num/'], ['NumpadDecimal', '小键盘 .', 'Num.'], ['NumpadEnter', '小键盘回车', 'NumEnt'],
+    ['NumLock', 'NumLock', 'NumLk'], ['ScrollLock', 'ScrollLock', 'ScrLk'], ['PrintScreen', 'PrintScreen', 'PrtSc'],
+    ['ControlLeft', '左 Ctrl', 'LCtrl'], ['ControlRight', '右 Ctrl', 'RCtrl'],
+    ['ShiftLeft', '左 Shift', 'LShift'], ['ShiftRight', '右 Shift', 'RShift'],
+    ['AltLeft', '左 Alt', 'LAlt'], ['AltRight', '右 Alt', 'RAlt'],
+    ['MetaLeft', '左 Win', 'LWin'], ['MetaRight', '右 Win', 'RWin'], ['ContextMenu', '菜单键', 'Menu'],
+  ].forEach((a) => defKey(a[0], a[1], a[2], 'others'));
+})();
+
+const DEFAULT_KEYMAP = {
+  hazard: 'KeyF', wipers: 'KeyP', horn: 'KeyH', parking: 'Space', camera: 'Digit9',
+  headlight: 'KeyL', flash: 'KeyJ', beacon: 'KeyO', lanekeep: 'Numpad0', acc: 'KeyC',
+  cruiseup: 'PageUp', cruisedown: 'PageDown', gearup: 'ShiftRight', geardown: 'ControlRight',
+};
+const KEYMAP_ROWS = [
+  { id: 'hazard', name: '双闪' }, { id: 'wipers', name: '雨刷' }, { id: 'horn', name: '喇叭（按住）' },
+  { id: 'parking', name: '手刹（按住）' }, { id: 'camera', name: '视角切换' },
+  { id: 'headlight', name: '大灯 / 灯光模式' }, { id: 'flash', name: '短亮远光（闪灯）' }, { id: 'beacon', name: '爆闪灯' },
+  { id: 'lanekeep', name: '车道保持' }, { id: 'acc', name: 'ACC 巡航（定速开关）' },
+  { id: 'cruiseup', name: '定速巡航 ＋ 加速' }, { id: 'cruisedown', name: '定速巡航 － 减速' },
+  { id: 'gearup', name: '升档（换挡滑块）' }, { id: 'geardown', name: '降档（换挡滑块）' },
+];
+// 主界面功能按钮：btn 走虚拟手柄 LB/RB；key 走键盘动作 id（可在设置里改键）
+const BUILTIN_ACTIONS = [
+  { id: 'lb', btn: 'lb', ico: '◀', label: '左转灯', mode: 'pulse' },
+  { id: 'rb', btn: 'rb', ico: '▶', label: '右转灯', mode: 'pulse' },
+  { id: 'hazard', ico: '△', label: '双闪', mode: 'pulse' },
+  { id: 'wipers', ico: '≋', label: '雨刷', mode: 'pulse' },
+  { id: 'horn', ico: '◉', label: '喇叭', mode: 'hold' },
+  { id: 'parking', ico: 'P', label: '手刹', mode: 'hold' },
+  { id: 'camera', ico: '◎', label: '视角', mode: 'pulse' },
+  { id: 'headlight', ico: '☀', label: '大灯', mode: 'pulse' },
+  { id: 'flash', ico: '↯', label: '短亮远光', mode: 'pulse' },
+  { id: 'beacon', ico: '✸', label: '爆闪灯', mode: 'pulse' },
+  { id: 'lanekeep', ico: '⊣', label: '车道保持', mode: 'pulse' },
+  { id: 'acc', ico: 'A', label: 'ACC巡航', mode: 'pulse' },
+];
+// 左右转向灯固定在方向盘左右两侧（虚拟手柄 LB / RB）
+// 方向盘正上方与右侧「视野」对称的位置固定四个常用键（大灯 / 车道保持 / 喇叭 / 视角）
+const WHEEL_KEYS = ['headlight', 'lanekeep', 'horn', 'camera'];
+// 主界面中央按键网格：6 个内置功能键 + 自定义按键 + 2 个自定义空位（默认排在最末），固定两行，顺序可在 设置 → 功能按键 → 调整按键顺序 里自由排列
+const SLOT_IDS = ['slot1', 'slot2'];
+const ACTION_ORDER_DEFAULT = ['hazard', 'wipers', 'parking', 'flash', 'beacon', 'acc', 'slot1', 'slot2'];
+const ACTION_ORDER_LEGACY = ['slot1', 'slot2', 'hazard', 'wipers', 'horn', 'parking', 'camera', 'headlight', 'flash', 'beacon', 'lanekeep', 'acc'];
+// 小屏自动收起次要按键（优先收起这些，已配置的空位与自定义按键不收起）
+const SLIM_HIDE_ORDER = ['flash', 'beacon', 'acc', 'parking', 'wipers', 'hazard'];
+const ACTION_RE = /^[a-z][a-z0-9_]{1,23}$/;
+const MAX_CUSTOM = 8;
+function validKeyId(k) { return typeof k === 'string' && !!KEY_DEFS[k]; }
+function keyShort(k) { const d = KEY_DEFS[k]; return d ? d.short : (k || '—'); }
+function keyLong(k) { const d = KEY_DEFS[k]; return d ? d.label : (k || '未设置'); }
+function normalizeCustom(arr) {
+  const out = [];
+  const seen = {};
+  if (!Array.isArray(arr)) return out;
+  for (const it of arr) {
+    if (!it || typeof it !== 'object') continue;
+    const id = String(it.id || '');
+    if (!/^c[0-9a-z_]{1,12}$/.test(id) || seen[id]) continue;
+    seen[id] = 1;
+    const label = String(it.label || '').trim().slice(0, 8) || '自定义';
+    out.push({ id, label, mode: it.mode === 'hold' ? 'hold' : 'pulse' });
+    if (out.length >= MAX_CUSTOM) break;
+  }
+  return out;
+}
+function normalizeKeymap(raw, custom) {
+  const km = Object.assign({}, DEFAULT_KEYMAP);
+  if (raw && typeof raw === 'object') {
+    for (const a in raw) {
+      if (!ACTION_RE.test(a) || !validKeyId(raw[a])) continue;
+      if (a.indexOf('gear') === 0 && a !== 'gearup' && a !== 'geardown') continue;
+      km[a] = raw[a];
+    }
+  }
+  const used = new Set(Object.values(km));
+  for (const c of custom) {
+    if (!validKeyId(km[c.id])) {
+      const pick = ['KeyU', 'KeyI', 'KeyY', 'KeyT', 'KeyG', 'KeyV', 'KeyB', 'KeyM', 'F6', 'F7', 'F8', 'KeyZ', 'KeyX', 'KeyN', 'KeyJ', 'KeyK'].find((k) => !used.has(k)) || 'KeyU';
+      km[c.id] = pick;
+      used.add(pick);
+    }
+  }
+  const allowed = new Set(Object.keys(DEFAULT_KEYMAP).concat(custom.map((c) => c.id), SLOT_IDS));
+  for (const a of Object.keys(km)) {
+    if (!allowed.has(a)) delete km[a];
+  }
+  for (const sid of SLOT_IDS) { if (!validKeyId(km[sid])) delete km[sid]; }
+  return km;
+}
+function normalizeSlotLabels(raw) {
+  const out = ['', ''];
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < SLOT_IDS.length; i++) {
+      out[i] = String(raw[i] || '').trim().slice(0, 8);
+    }
+  }
+  return out;
+}
+function defaultActionOrder(custom) {
+  // 自定义按键排在内置键之后、两个空位之前；空位始终默认最末
+  const base = ACTION_ORDER_DEFAULT.filter((id) => SLOT_IDS.indexOf(id) < 0);
+  return base.concat((custom || []).map((c) => c.id), SLOT_IDS.slice());
+}
+function normalizeActionOrder(raw, custom) {
+  // 旧版默认顺序把两个空位放在最前：自动迁移到「空位在最末」，玩家手动调过的顺序不动
+  if (Array.isArray(raw) && raw.slice(0, ACTION_ORDER_LEGACY.length).join(',') === ACTION_ORDER_LEGACY.join(',')) {
+    raw = ACTION_ORDER_LEGACY.slice(2).concat(raw.slice(ACTION_ORDER_LEGACY.length), ['slot1', 'slot2']);
+  }
+  const valid = new Set(defaultActionOrder(custom));
+  const out = [];
+  if (Array.isArray(raw)) {
+    for (const id of raw) {
+      // 这四个键已固定在方向盘正上方，旧版中央网格配置迁移时自动移除
+      if (WHEEL_KEYS.indexOf(id) >= 0) continue;
+      if (typeof id !== 'string' || !valid.has(id) || out.indexOf(id) >= 0) continue;
+      out.push(id);
+    }
+  }
+  // 缺失的按键（新版本新增 / 新添加的自定义按键）按默认顺序补到末尾；空位始终排在最末
+  for (const id of defaultActionOrder(custom)) if (out.indexOf(id) < 0) out.push(id);
+  return out;
+}
+function defaultCfg() {
+  return Object.assign({}, DEFAULT_CFG, {
+    keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], slotLabels: ['', ''],
+    actionOrder: defaultActionOrder([])
+  });
+}
+
+const DEFAULT_CFG = {
+  preset: 'truck', lock: 1080, deadzone: 0, curve: 1.0, pedalCurve: 1.0, autoCenter: true,
+  accent: '#ffa1d6', accent2: '#c3b1ff', theme: 'sakura', gear: 'N', gearInit: true,
+  // 视野操控（右上方触控板）
+  lookSens: 1.4, lookBack: 1, lookFlipX: false, lookFlipY: false,
+  // 功能按键映射（动作 id → 键盘键 id）、自定义按键、主界面两个空位的名字、主界面按键顺序
+  keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], slotLabels: ['', ''],
+  actionOrder: ACTION_ORDER_DEFAULT.slice()
+};
+const CFG_KEY = 'pw.cfg.v5';
+const PAIR_KEY = 'pw.pair';
+const TUT_KEY = 'pw.tut.seen.v1';   // 首次进入自动弹一次教程（App 内同时写入原生标记，跨配对页 / 驾驶页共享）
+const GEAR_ORDER = ['D', 'N', 'R'];
+
+/* ================= 工具 ================= */
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const round3 = (v) => Math.round(v * 1000) / 1000;
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+/* ================= 配置 ================= */
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+function loadCfg() {
+  try {
+    const o = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');
+    if (o && typeof o === 'object') {
+      const c = Object.assign({}, DEFAULT_CFG, o);
+      c.lock = clamp(+c.lock || 1080, 360, 1800);
+      c.deadzone = clamp(+c.deadzone || 0, 0, 12);
+      c.curve = clamp(+c.curve || 1, 0.5, 2);
+      c.pedalCurve = clamp(+c.pedalCurve || 1, 0.6, 2);
+      c.autoCenter = c.autoCenter !== false;
+      c.lookSens = clamp(+c.lookSens || 1.4, 0.4, 3);
+      c.lookBack = clamp(+c.lookBack || 1, 0.2, 8);
+      c.lookFlipX = !!c.lookFlipX;
+      c.lookFlipY = !!c.lookFlipY;
+      if (!HEX_RE.test(c.accent || '')) c.accent = DEFAULT_CFG.accent;
+      if (!HEX_RE.test(c.accent2 || '')) c.accent2 = DEFAULT_CFG.accent2;
+      if (!THEMES.some((t) => t.id === c.theme)) c.theme = 'custom';
+      // 旧配置首次升级：默认改为 N 空挡（之后尊重用户选择，并与游戏内挡位同步）
+      if (!o.gearInit) { c.gear = 'N'; c.gearInit = true; cfgMigrated = true; }
+      if (GEAR_ORDER.indexOf(c.gear) < 0) c.gear = 'N';
+      c.custom = normalizeCustom(o.custom);
+      c.slotLabels = normalizeSlotLabels(o.slotLabels);
+      c.keymap = normalizeKeymap(o.keymap, c.custom);
+      delete c.wheelKeys;
+      c.actionOrder = normalizeActionOrder(o.actionOrder, c.custom);
+      return c;
+    }
+  } catch (_) {}
+  return defaultCfg();
+}
+let cfgMigrated = false;
+let cfg = loadCfg();
+function saveCfg() {
+  try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch (_) {}
+}
+
+/* ================= 界面配色 ================= */
+function hexRgb(h) {
+  if (!HEX_RE.test(h || '')) return null;
+  return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+}
+function rgbHex(rgb) {
+  return '#' + rgb.map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+}
+function mixRgb(a, b, t) {
+  return [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t));
+}
+function applyTheme() {
+  const root = document.documentElement.style;
+  const c1 = hexRgb(cfg.accent) || hexRgb(DEFAULT_CFG.accent);
+  const c2 = hexRgb(cfg.accent2) || hexRgb(DEFAULT_CFG.accent2);
+  root.setProperty('--pink', rgbHex(c1));
+  root.setProperty('--pink-rgb', c1.join(' '));
+  root.setProperty('--pink-d', rgbHex(mixRgb(c1, [0, 0, 0], 0.17)));
+  root.setProperty('--pink-l', rgbHex(mixRgb(c1, [255, 255, 255], 0.36)));
+  root.setProperty('--violet', rgbHex(c2));
+  root.setProperty('--violet-rgb', c2.join(' '));
+  // 整套深色基调都按主色着色：背景 / 卡片 / 边框 / 文字 / 方向盘 / 仪表盘跟随主题变化
+  const P = (base, t) => rgbHex(mixRgb(base, c1, t));
+  root.setProperty('--bg', P([8, 6, 9], 0.035));
+  root.setProperty('--bg-deep', P([6, 4, 6], 0.02));
+  root.setProperty('--s0', P([10, 7, 10], 0.035));
+  root.setProperty('--s1', P([18, 13, 17], 0.045));
+  root.setProperty('--s2', P([22, 15, 21], 0.05));
+  root.setProperty('--s3', P([36, 26, 34], 0.06));
+  root.setProperty('--line', P([32, 21, 29], 0.07));
+  root.setProperty('--line2', P([46, 31, 43], 0.08));
+  root.setProperty('--line3', P([66, 45, 61], 0.09));
+  root.setProperty('--text', P([252, 245, 249], 0.10));
+  root.setProperty('--text2', P([238, 226, 234], 0.10));
+  root.setProperty('--text3', P([222, 208, 218], 0.09));
+  root.setProperty('--dim', P([150, 140, 148], 0.12));
+  root.setProperty('--muted', P([128, 118, 126], 0.12));
+  root.setProperty('--muted2', P([110, 100, 108], 0.10));
+  root.setProperty('--track', P([34, 22, 31], 0.07));
+  root.setProperty('--disabled', P([78, 66, 74], 0.08));
+  root.setProperty('--rim-hi', P([50, 30, 42], 0.22));
+  root.setProperty('--rim-deep', P([22, 14, 20], 0.05));
+  root.setProperty('--rim-1', P([64, 42, 58], 0.16));
+  root.setProperty('--rim-2', P([44, 30, 42], 0.12));
+  root.setProperty('--rim-3', P([24, 16, 22], 0.06));
+  root.setProperty('--spoke', P([56, 38, 52], 0.12));
+  root.setProperty('--spoke-hl', P([92, 68, 88], 0.18));
+  root.setProperty('--hub-stroke', P([64, 42, 58], 0.16));
+  root.setProperty('--hub-ring', P([40, 28, 38], 0.08));
+}
+
+/* ================= 配对码 ================= */
+const qs = new URLSearchParams(location.search);
+let pair = (qs.get('p') || localStorage.getItem(PAIR_KEY) || '').trim().toUpperCase();
+if (qs.get('p')) { try { localStorage.setItem(PAIR_KEY, pair); } catch (_) {} }
+
+/* ================= 运行状态 ================= */
+let wheelAngle = 0;            // 屏幕方向盘当前转角（度，右正左负）
+let wheelTouching = false;     // 手指是否正按在方向盘上
+let steerTarget = 0, steerDisp = 0;   // -1..1
+let brake = 0, throttle = 0;      // 原始 0..1
+let brakeOut = 0, thrOut = 0;     // 经踏板曲线后的输出
+let running = false;
+let lastFrame = 0;
+const activeBtns = new Set();   // 走虚拟手柄的键（LB / RB）
+const activeKeys = new Set();   // 走键盘快捷键的功能键（双闪 F / 雨刷 P / 喇叭 H / 手刹 Space / 视角 9）
+let gear = cfg.gear || 'N';     // 换挡滑块当前挡位 D / N / R（默认 N，并与游戏内实际挡位同步）
+let gearDragging = false;       // 手指是否正在拖动换挡滑块
+let gearManualUntil = 0;        // 手动换挡后短暂保护，避免游戏尚未到位时被遥测反向覆盖
+// 视野操控：lookX 向右为正、lookY 向上为正，范围 -1..1（对应右摇杆满偏）
+// 按住手指拖动 → 视线跟到对应方向；松手 → 按设定的回正速度（lookBack 秒）平滑弹回正前方
+let lookX = 0, lookY = 0;
+let lookTouching = false;
+let lookRet = null;             // 回正动画 {x0, y0, t0, dur}；null = 未在回正
+let serverMode = 'pad';         // 服务端输出模式：pad（虚拟手柄）/ keyboard（兼容模式）
+// 遥测（服务端推来的车辆仪表数据）
+let tele = { state: 'off' };
+
+/* ================= 转向计算 ================= */
+function shape(n) {
+  n = clamp(n, -1, 1);
+  const dz = clamp(cfg.deadzone / 100, 0, 0.35);
+  const a = Math.abs(n);
+  if (a <= dz) return 0;
+  let m = (a - dz) / (1 - dz);
+  m = Math.pow(m, cfg.curve);
+  return (n < 0 ? -1 : 1) * m;
+}
+function computeSteer() {
+  const half = (cfg.lock || 1080) / 2;
+  return shape(clamp(wheelAngle, -half, half) / half);
+}
+function applyPedal(v) {
+  return Math.pow(clamp(v, 0, 1), cfg.pedalCurve);
+}
+
+/* ================= SVG 通用弧线 ================= */
+function polarAt(cx, cy, r, deg) {
+  const a = deg * Math.PI / 180;
+  return [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+}
+function arcAt(cx, cy, r, a0, a1) {
+  const [x0, y0] = polarAt(cx, cy, r, a0), [x1, y1] = polarAt(cx, cy, r, a1);
+  const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+  const sweep = a1 > a0 ? 1 : 0;
+  return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} ${sweep} ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+
+/* ================= 虚拟方向盘 ================= */
+const WC = { cx: 120, cy: 120, r: 110, span: 135 };
+const wheelUi = { rot: NaN, arcKey: '' };
+function buildWheel() {
+  const track = $('wTrack');
+  if (track) track.setAttribute('d', arcAt(WC.cx, WC.cy, WC.r, -WC.span, WC.span));
+  wheelUi.rot = NaN; wheelUi.arcKey = '';
+  updateWheelVisual(true);
+}
+function updateWheelVisual(force) {
+  const half = (cfg.lock || 1080) / 2;
+  const a = clamp(wheelAngle, -half, half);
+  if (force || Math.abs(a - wheelUi.rot) > 0.05) {
+    wheelUi.rot = a;
+    const rot = $('wheelRot');
+    if (rot) rot.setAttribute('transform', 'rotate(' + a.toFixed(2) + ' ' + WC.cx + ' ' + WC.cy + ')');
+  }
+  const arcDeg = clamp(a / half, -1, 1) * WC.span;
+  const show = Math.abs(arcDeg) >= 0.8;
+  const key = show ? arcDeg.toFixed(1) : 'off';
+  if (force || key !== wheelUi.arcKey) {
+    wheelUi.arcKey = key;
+    const arc = $('wArc');
+    if (!arc) return;
+    if (!show) {
+      arc.setAttribute('opacity', 0);
+      arc.setAttribute('d', 'M 0 0');
+    } else {
+      arc.setAttribute('d', arcAt(WC.cx, WC.cy, WC.r, 0, arcDeg));
+      arc.setAttribute('stroke', arcDeg >= 0 ? 'var(--pink)' : 'var(--violet)');
+      arc.setAttribute('opacity', 1);
+    }
+  }
+}
+let wheelPointer = null;
+function setupWheel() {
+  const el = $('wheel');
+  if (!el) return;
+  let cx = 0, cy = 0, radius = 90, lastAng = 0, nearCenter = false;
+  const geom = () => {
+    const r = el.getBoundingClientRect();
+    cx = r.left + r.width / 2;
+    cy = r.top + r.height / 2;
+    radius = Math.min(r.width, r.height) / 2 || 90;
+  };
+  // 屏幕坐标（y 向下）里 atan2 顺时针为正：手指顺时针转 = 方向盘向右打（正角度）
+  const angleOf = (e) => Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI;
+  const distOf = (e) => Math.hypot(e.clientX - cx, e.clientY - cy);
+  const nearOf = (d) => d < Math.max(14, radius * 0.22);
+  el.addEventListener('pointerdown', (e) => {
+    if (wheelPointer !== null) return;
+    e.preventDefault();
+    geom();
+    const d = distOf(e);
+    // 只有按在方向盘圆圈上（含外圈进度弧）才开始转向，按到角落空白处不响应
+    if (d > radius * 1.12) return;
+    wheelPointer = e.pointerId;
+    try { el.setPointerCapture(wheelPointer); } catch (_) {}
+    el.classList.add('active');
+    wheelTouching = true;
+    lastAng = angleOf(e);
+    nearCenter = nearOf(d);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== wheelPointer) return;
+    e.preventDefault();
+    const d = distOf(e);
+    const ang = angleOf(e);
+    // 手指滑近圆心（或从圆心附近出来）时角度没有意义：只更新基准角，不累计转角
+    if (nearOf(d)) {
+      nearCenter = true;
+      lastAng = ang;
+      return;
+    }
+    if (nearCenter) {
+      nearCenter = false;
+      lastAng = ang;
+      return;
+    }
+    let delta = ang - lastAng;
+    if (delta > 180) delta -= 360;
+    else if (delta < -180) delta += 360;
+    const half = (cfg.lock || 1080) / 2;
+    // 1:1 严格跟手：手指绕圆心转多少度，方向盘就转多少度（可绕多圈），到总角度一半即满舵
+    wheelAngle = clamp(wheelAngle + delta, -half, half);
+    lastAng = ang;
+    quickSteer();
+  });
+  const end = (e) => {
+    if (e.pointerId !== wheelPointer) return;
+    wheelPointer = null;
+    wheelTouching = false;
+    el.classList.remove('active');
+    // 松手：autoCenter 由主循环平滑回正；关闭时保持当前方向
+    quickSteer();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('lostpointercapture', end);
+}
+function centerWheel() {
+  wheelAngle = 0;
+  steerTarget = 0;
+  steerDisp = 0;
+  updateWheelVisual(true);
+  render(performance.now());
+  send(true);
+  toast('方向盘已回正');
+}
+
+/* ================= 视野操控（右摇杆绝对视角） ================= */
+const lookUi = { kx: NaN, ky: NaN, dim: null };
+function lookKnobDims() {
+  const area = $('lookArea');
+  const r = area ? area.getBoundingClientRect() : null;
+  return {
+    w: r && r.width ? r.width : 76,
+    h: r && r.height ? r.height : 46,
+  };
+}
+function updateLookKnob(force) {
+  const knob = $('lookKnob');
+  if (!knob) return;
+  const d = lookKnobDims();
+  const mx = Math.max(4, d.w / 2 - 10);
+  const my = Math.max(3, d.h / 2 - 10);
+  const kx = lookX * mx;
+  const ky = lookY * my;
+  if (force || Math.abs(kx - lookUi.kx) > 0.4 || Math.abs(ky - lookUi.ky) > 0.4) {
+    lookUi.kx = kx; lookUi.ky = ky;
+    knob.style.transform = 'translate(' + kx.toFixed(1) + 'px,' + (-ky).toFixed(1) + 'px)';
+  }
+  const dim = Math.abs(lookX) < 0.004 && Math.abs(lookY) < 0.004;
+  if (force || dim !== lookUi.dim) {
+    lookUi.dim = dim;
+    knob.classList.toggle('off', dim);
+  }
+}
+function updateLookLock() {
+  const el = $('lookPad');
+  if (!el) return;
+  const locked = serverMode === 'keyboard';
+  el.classList.toggle('locked', locked);
+  if (locked) {
+    lookX = lookY = 0;
+    lookRet = null;
+    updateLookKnob(true);
+  }
+}
+function startLookReturn() {
+  lookTouching = false;
+  if (Math.abs(lookX) < 0.002 && Math.abs(lookY) < 0.002) {
+    lookX = lookY = 0;
+    lookRet = null;
+    updateLookKnob(true);
+    return;
+  }
+  lookRet = {
+    x0: lookX, y0: lookY,
+    t0: performance.now(),
+    dur: Math.max(0.2, +cfg.lookBack || 1) * 1000
+  };
+}
+function setupLook() {
+  const el = $('lookPad');
+  if (!el) return;
+  let pid = null, lastX = 0, lastY = 0, dims = { w: 76, h: 46 };
+  const geom = () => { dims = lookKnobDims(); };
+  el.addEventListener('pointerdown', (e) => {
+    if (pid !== null || serverMode === 'keyboard') return;
+    e.preventDefault();
+    pid = e.pointerId;
+    try { el.setPointerCapture(pid); } catch (_) {}
+    geom();
+    el.classList.add('active');
+    lookTouching = true;
+    lookRet = null;              // 回正途中再次按住：从当前位置继续拖
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pid) return;
+    e.preventDefault();
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    const sens = cfg.lookSens || 1;
+    // 拖过整个触控板宽度 ≈ 水平满偏；拖过整个高度 ≈ 垂直满偏
+    const kx = sens / Math.max(46, dims.w);
+    const ky = sens / Math.max(34, dims.h);
+    lookX = clamp(lookX + dx * kx, -1, 1);
+    lookY = clamp(lookY - dy * ky, -1, 1);
+    updateLookKnob(false);
+    send(true);
+  });
+  const end = (e) => {
+    if (e.pointerId !== pid) return;
+    pid = null;
+    el.classList.remove('active');
+    startLookReturn();           // 松手：立即按设定速度自动回正
+    send(true);
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('lostpointercapture', end);
+  updateLookKnob(true);
+}
+
+/* ================= 车辆仪表盘（SVG 车速表 + 遥测） ================= */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const G = { cx: 220, cy: 190, r: 138, span: 110, vbW: 440, vbH: 262, max: 140 };
+const gaugeEls = {};
+function polar(deg, r) {
+  const a = deg * Math.PI / 180;
+  return [G.cx + r * Math.sin(a), G.cy - r * Math.cos(a)];
+}
+function arcPath(a0, a1, r) {
+  return arcAt(G.cx, G.cy, r, a0, a1);
+}
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+}
+function speedAngle(v) {
+  return -G.span + (2 * G.span) * clamp(v / G.max, 0, 1);
+}
+function buildGauge() {
+  const svg = $('gauge');
+  svg.setAttribute('viewBox', `0 0 ${G.vbW} ${G.vbH}`);
+  svg.innerHTML = '';
+
+  // 超速光晕：沿仪表半圆弧的红色呼吸光晕（不改变任何原有 UI 配色）
+  svg.appendChild(svgEl('path', { d: arcPath(-G.span, G.span, G.r), class: 'g-over-halo-soft' }));
+  svg.appendChild(svgEl('path', { d: arcPath(-G.span, G.span, G.r), class: 'g-over-halo' }));
+
+  // 底弧（0 → 140 km/h）
+  svg.appendChild(svgEl('path', { d: arcPath(-G.span, G.span, G.r), class: 'g-track' }));
+  svg.appendChild(svgEl('path', { d: arcPath(-G.span, G.span, G.r - 16), class: 'g-track2' }));
+
+  // 刻度与数字：每 20 km/h 一格，每 40 标数字
+  const ticks = svgEl('g', { class: 'g-ticks' });
+  for (let i = 0; i <= 7; i++) {
+    const v = i * 20;
+    const deg = speedAngle(v);
+    const major = i % 2 === 0;
+    const [x1, y1] = polar(deg, G.r + 10);
+    const [x2, y2] = polar(deg, G.r + (major ? 21 : 15));
+    ticks.appendChild(svgEl('line', {
+      x1: x1.toFixed(2), y1: y1.toFixed(2), x2: x2.toFixed(2), y2: y2.toFixed(2),
+      'stroke-width': major ? 2.2 : 1.4, opacity: major ? 0.95 : 0.55
+    }));
+    if (major) {
+      const [lx, ly] = polar(deg, G.r + 35);
+      const t = svgEl('text', {
+        x: lx.toFixed(1), y: (ly + 4).toFixed(1), class: 'g-label',
+        'font-size': 12, 'text-anchor': 'middle'
+      });
+      t.textContent = String(v);
+      svg.appendChild(t);
+    }
+  }
+  svg.appendChild(ticks);
+
+  // 激活弧（从左端 0 到当前车速）
+  gaugeEls.arc = svgEl('path', { d: '', class: 'g-arc', opacity: 0 });
+  svg.appendChild(gaugeEls.arc);
+
+  // 弧上光标
+  const [dx, dy] = polar(speedAngle(0), G.r);
+  gaugeEls.ring = svgEl('circle', { cx: dx.toFixed(2), cy: dy.toFixed(2), r: 13, class: 'g-ring', opacity: 0 });
+  gaugeEls.dot = svgEl('circle', { cx: dx.toFixed(2), cy: dy.toFixed(2), r: 6.5, class: 'g-dot', opacity: 0 });
+  svg.appendChild(gaugeEls.ring);
+  svg.appendChild(gaugeEls.dot);
+
+  updateSpeedGauge(0, false);
+}
+function updateSpeedGauge(v, ok) {
+  const g = gaugeEls;
+  if (!g.arc) return;
+  const show = ok && v > 0.5;
+  const a = speedAngle(ok ? v : 0);
+  g.arc.setAttribute('d', show ? arcPath(-G.span, a, G.r) : 'M 0 0');
+  g.arc.setAttribute('opacity', show ? 1 : 0);
+  const [dx, dy] = polar(a, G.r);
+  g.dot.setAttribute('cx', dx.toFixed(2)); g.dot.setAttribute('cy', dy.toFixed(2));
+  g.ring.setAttribute('cx', dx.toFixed(2)); g.ring.setAttribute('cy', dy.toFixed(2));
+  g.dot.setAttribute('opacity', ok ? 1 : 0);
+  g.ring.setAttribute('opacity', ok ? 1 : 0);
+}
+
+/* ---------- 遥测 → 仪表盘 DOM（只更新变化项） ---------- */
+const tui = {
+  spd: null, gear: null, odo: null, rpm: null, rpmPct: null, blink: null,
+  cruise: null, cruiseOn: null, limit: null, limitWarn: null, over: null, fuel: null, range: null, fuelWarn: null,
+  state: null, title: null, gaugeV: null,
+};
+function fmtInt(n) {
+  const s = String(Math.round(Math.abs(+n || 0)));
+  return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+function renderTelemetry() {
+  const ok = tele.state === 'ok';
+  const paused = ok && tele.paused;
+  // 车速
+  const spd = ok ? Math.max(0, Math.round(+tele.speed || 0)) : 0;
+  if (tui.spd !== spd || tui.gaugeOk !== ok) {
+    tui.spd = spd; tui.gaugeOk = ok;
+    const el = $('spdNum');
+    if (el) el.textContent = ok ? String(spd) : '--';
+    updateSpeedGauge(spd, ok);
+  }
+  // 游戏挡位
+  let gtxt = '--';
+  if (ok) {
+    const g = +tele.gear || 0;
+    gtxt = g < 0 ? 'R' : g === 0 ? 'N' : String(g);
+  }
+  if (tui.gear !== gtxt) { tui.gear = gtxt; const el = $('dashGear'); if (el) el.textContent = gtxt; }
+  // 里程
+  const odo = ok ? fmtInt(tele.odo) + ' km' : '-- km';
+  if (tui.odo !== odo) { tui.odo = odo; const el = $('dashOdo'); if (el) el.textContent = odo; }
+  // 转向灯
+  const bl = (ok && (tele.blinkL || tele.hazard)) ? 1 : 0;
+  const br = (ok && (tele.blinkR || tele.hazard)) ? 1 : 0;
+  const bkey = bl + '' + br;
+  if (tui.blink !== bkey) {
+    tui.blink = bkey;
+    const l = $('blinkL'), r = $('blinkR');
+    if (l) l.classList.toggle('on', !!bl);
+    if (r) r.classList.toggle('on', !!br);
+  }
+  // 转速
+  const rpm = ok ? Math.max(0, Math.round(+tele.rpm || 0)) : 0;
+  const rpmMax = ok ? Math.max(500, +tele.rpmMax || 2500) : 2500;
+  const rpmPct = ok ? Math.round(clamp(rpm / rpmMax, 0, 1) * 100) : 0;
+  if (tui.rpm !== rpm || tui.rpmOk !== ok) {
+    tui.rpm = rpm; tui.rpmOk = ok;
+    const el = $('rpmNum'); if (el) el.textContent = ok ? String(rpm) : '--';
+  }
+  if (tui.rpmPct !== rpmPct) { tui.rpmPct = rpmPct; const el = $('rpmBar'); if (el) el.style.width = rpmPct + '%'; }
+  // 定速巡航
+  const cruiseOn = ok && !!tele.cruiseOn && (+tele.cruise || 0) > 0;
+  const ctxt = cruiseOn ? String(Math.round(+tele.cruise || 0)) : (ok ? '关闭' : '--');
+  const ckey = ctxt + '|' + cruiseOn;
+  if (tui.cruise !== ckey) {
+    tui.cruise = ckey;
+    const v = $('cruiseVal'), u = $('cruiseUnit'), tile = $('tileCruise');
+    if (v) v.textContent = ctxt;
+    if (u) u.textContent = cruiseOn ? 'km/h' : '';
+    if (tile) tile.classList.toggle('on', cruiseOn);
+  }
+  // 限速
+  const limit = ok ? Math.round(+tele.limit || 0) : 0;
+  const ltxt = limit > 0 ? String(limit) : '--';
+  const lwarn = limit > 0 && spd > limit + 2;
+  const lkey = ltxt + '|' + lwarn;
+  if (tui.limit !== lkey) {
+    tui.limit = lkey;
+    const v = $('limitVal'), tile = $('tileLimit');
+    if (v) v.textContent = ltxt;
+    if (tile) { tile.classList.toggle('warn', lwarn); tile.classList.toggle('on', limit > 0 && !lwarn); }
+  }
+  if (tui.over !== lwarn) {
+    tui.over = lwarn;
+    const gw = $('gaugeWrap');
+    if (gw) gw.classList.toggle('overspeed', lwarn);
+  }
+  // 油量 · 续航
+  const fuel = ok ? Math.round(+tele.fuel || 0) : 0;
+  const range = ok ? Math.round(+tele.range || 0) : 0;
+  const ftxt = ok ? fuel + '%' : '--';
+  const rtxt = ok && range > 0 ? '· ' + fmtInt(range) + ' km' : '';
+  const fwarn = ok && !!tele.warnFuel;
+  const fkey = ftxt + '|' + rtxt + '|' + fwarn;
+  if (tui.fuel !== fkey) {
+    tui.fuel = fkey;
+    const v = $('fuelVal'), r = $('rangeVal'), tile = $('tileFuel');
+    if (v) v.textContent = ftxt;
+    if (r) r.textContent = rtxt;
+    if (tile) tile.classList.toggle('warn', fwarn);
+  }
+  // 状态行
+  let stxt, stitle = '';
+  if (ok) {
+    stxt = paused ? '仪表在线 · 游戏已暂停' : '仪表在线';
+  } else if (tele.state === 'wait') {
+    stxt = '仪表等待中 · 进入驾驶后显示';
+  } else if (tele.state === 'badrev') {
+    stxt = '遥测插件版本不匹配';
+  } else {
+    stxt = '仪表离线 · 打开欧卡2 并进入驾驶';
+    stitle = tele.hint || '';
+  }
+  if (tui.state !== stxt) { tui.state = stxt; const el = $('teleState'); if (el) el.textContent = stxt; }
+  if (tui.title !== stitle) { tui.title = stitle; const el = $('teleState'); if (el) el.title = stitle; }
+}
+/* ---------- 遥测 → 按键状态同步（开启即高亮，大灯/雨刷多档位各自区分） ---------- */
+const HEAD_STAGE_LABELS = ['', '示宽', '近光', '远光'];
+const WIPER_STAGE_LABELS = ['', '间歇', '慢', '中', '快'];
+const SYNC_STATE_IDS = new Set(['lb', 'rb', 'hazard', 'wipers', 'parking', 'headlight', 'beacon', 'acc']);
+let syncNodes = null;
+let syncSig = '';
+function invalidateSyncNodes() { syncNodes = null; syncSig = ''; }
+function getSyncNodes() {
+  if (syncNodes) return syncNodes;
+  const app = $('app');
+  const list = [];
+  if (app) {
+    app.querySelectorAll('[data-key],[data-btn]').forEach((el) => {
+      const id = el.dataset.btn !== undefined ? el.dataset.btn : el.dataset.key;
+      if (!SYNC_STATE_IDS.has(id)) return;
+      list.push({
+        id, el, sig: '',
+        badge: (id === 'headlight' || id === 'wipers') ? el.querySelector('.act-stage') : null
+      });
+    });
+  }
+  syncNodes = list;
+  return list;
+}
+function syncActionStates(force) {
+  const ok = tele.state === 'ok';
+  const hl = ok ? clamp(Math.round(+tele.headStage || 0), 0, 3) : 0;
+  const wp = ok ? clamp(Math.round(+tele.wiperStage || 0), 0, 4) : 0;
+  const bl = ok && (!!tele.blinkL || !!tele.hazard);
+  const br = ok && (!!tele.blinkR || !!tele.hazard);
+  const haz = ok && !!tele.hazard;
+  const park = ok && !!tele.park;
+  const beacon = ok && !!tele.beacon;
+  const acc = ok && !!tele.cruiseOn;
+  const aux = hl === 0 && ok && (!!tele.auxFront || !!tele.auxRoof);
+  // 遥测 10Hz 推送，绝大多数帧状态不变；先比对签名，无变化直接返回，避免手机端频繁重排重绘
+  const sig = [ok ? 1 : 0, hl, wp, bl ? 1 : 0, br ? 1 : 0, haz ? 1 : 0, park ? 1 : 0, beacon ? 1 : 0, acc ? 1 : 0, aux ? 1 : 0].join('|');
+  if (!force && sig === syncSig) return;
+  syncSig = sig;
+  // 数值代表多阶段档位，布尔代表开/关；喇叭/视角/闪远光/车道保持/定速加减/换挡
+  // 在欧卡2 SCS 遥测里不提供状态，保持「按住时 .down 点亮」
+  const states = {
+    lb: bl ? 1 : 0, rb: br ? 1 : 0,
+    hazard: haz ? 1 : 0,
+    wipers: wp,
+    parking: park ? 1 : 0,
+    headlight: hl,
+    beacon: beacon ? 1 : 0,
+    acc: acc ? 1 : 0,
+  };
+  for (const n of getSyncNodes()) {
+    const v = states[n.id];
+    const isStage = n.id === 'headlight' || n.id === 'wipers';
+    const on = isStage ? v > 0 : !!v;
+    const auxOn = n.id === 'headlight' && aux;
+    const label = isStage ? (auxOn ? '辅灯' : (n.id === 'headlight' ? HEAD_STAGE_LABELS[v] : WIPER_STAGE_LABELS[v])) : '';
+    const ns = v + '|' + (on || auxOn ? 1 : 0) + '|' + (label || '');
+    if (ns === n.sig) continue;
+    n.sig = ns;
+    n.el.classList.toggle('on', on || auxOn);
+    if (isStage) {
+      if (n.el.dataset.stage !== String(v)) n.el.dataset.stage = String(v);
+      for (let i = 1; i <= 4; i++) n.el.classList.remove('stage-' + i);
+      if (on) n.el.classList.add('stage-' + v);
+      if (n.badge) {
+        if (n.badge.textContent !== (label || '')) n.badge.textContent = label || '';
+        n.badge.classList.toggle('show', !!label);
+      }
+    }
+  }
+  const cc = $('cruiseCtl');
+  if (cc) cc.classList.toggle('on', !!states.acc);
+}
+function applyTelemetry(t) {
+  if (!t || typeof t !== 'object') return;
+  tele = t;
+  renderTelemetry();
+  syncActionStates();
+  syncGearFromTelemetry();
+}
+
+/* ================= 线性踏板（多点触控） ================= */
+function setupPedal(el, setter) {
+  let pid = null;
+  const valueOf = (e) => {
+    const r = el.getBoundingClientRect();
+    return clamp(1 - (e.clientY - r.top) / r.height, 0, 1);
+  };
+  // 踏板变化立即推送，不等下一帧 rAF（降低油门/刹车延迟）
+  const push = (v) => {
+    setter(v);
+    refreshPedals();
+    send(true);
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (pid !== null) return;
+    e.preventDefault();
+    pid = e.pointerId;
+    try { el.setPointerCapture(pid); } catch (_) {}
+    el.classList.add('active');
+    push(valueOf(e));
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pid) return;
+    e.preventDefault();
+    push(valueOf(e));
+  });
+  const end = (e) => {
+    if (e.pointerId !== pid) return;
+    pid = null;
+    el.classList.remove('active');
+    push(0);
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('lostpointercapture', end);
+}
+
+/* ================= 换挡磁吸滑块（D 前进 / N 空挡 / R 倒挡） ================= */
+function syncGearUI(animate) {
+  const el = $('gear'), track = $('gearTrack');
+  if (!el || !track) return;
+  const opts = track.querySelectorAll('.gear-opt');
+  const i = Math.max(0, GEAR_ORDER.indexOf(gear));
+  if (!animate) el.classList.add('dragging');              // 无过渡直接到位
+  el.style.setProperty('--gpos', String(i));
+  if (!animate) { void el.offsetWidth; el.classList.remove('dragging'); }
+  opts.forEach((o) => o.classList.toggle('on', o.dataset.g === gear));
+}
+// 游戏内实际挡位 → 手机换挡滑块（D/N/R）：仅在非手动换挡保护期同步，避免打断逐级升降档
+function syncGearFromTelemetry() {
+  if (tele.state !== 'ok') return;
+  const g = +tele.gear;
+  if (!Number.isFinite(g) || !Number.isInteger(g)) return;
+  const mode = g < 0 ? 'R' : (g === 0 ? 'N' : 'D');
+  if (mode === gear) { gearManualUntil = 0; return; }
+  if (gearDragging || performance.now() < gearManualUntil) return;
+  gear = mode;
+  if (cfg.gear !== mode) { cfg.gear = mode; saveCfg(); }
+  syncGearUI(false);
+  send(true);                     // 同步目标挡位，防止服务端 gear_loop 把游戏又拨回旧目标
+}
+function setupGear() {
+  const el = $('gear'), track = $('gearTrack');
+  if (!el || !track) return;
+  let pid = null, dragPos = Math.max(0, GEAR_ORDER.indexOf(gear));
+  // 指针 y → 0..2 连续位置（D=0 顶部，N=1 中间，R=2 底部）
+  const posFromY = (y) => {
+    const r = track.getBoundingClientRect();
+    return clamp(((y - r.top) / (r.height || 1)) * 3 - 0.5, 0, 2);
+  };
+  const commit = () => {
+    gearDragging = false;
+    const g = GEAR_ORDER[clamp(Math.round(dragPos), 0, 2)];
+    const changed = g !== gear;
+    gear = g;
+    gearManualUntil = performance.now() + 6000;            // 等游戏逐级换到目标挡位
+    if (cfg.gear !== g) { cfg.gear = g; saveCfg(); }
+    syncGearUI(true);                                      // 松手磁吸到最近挡位
+    if (changed) {
+      send(true);
+      toast('换挡：' + g + (g === 'D' ? ' 前进挡' : g === 'N' ? ' 空挡' : ' 倒挡'));
+    }
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (pid !== null) return;
+    e.preventDefault();
+    pid = e.pointerId;
+    try { el.setPointerCapture(pid); } catch (_) {}
+    gearDragging = true;
+    el.classList.add('active', 'dragging');
+    dragPos = posFromY(e.clientY);
+    el.style.setProperty('--gpos', dragPos.toFixed(3));
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pid) return;
+    e.preventDefault();
+    dragPos = posFromY(e.clientY);
+    el.style.setProperty('--gpos', dragPos.toFixed(3));
+  });
+  const end = (e) => {
+    if (e.pointerId !== pid) return;
+    pid = null;
+    el.classList.remove('active', 'dragging');
+    commit();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('lostpointercapture', end);
+  syncGearUI(false);
+}
+
+/* ================= 欧卡面板按钮（内置功能键 + 定速巡航 + 自定义按键） ================= */
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+function actionKeyId(a) { return cfg.keymap[a] || DEFAULT_KEYMAP[a] || ''; }
+function actionKeyLabel(a) { return keyShort(actionKeyId(a)); }
+function customById(id) { return cfg.custom.find((c) => c.id === id); }
+function nextCustomId() {
+  for (let i = 1; i < 100; i++) { const id = 'c' + i; if (!cfg.custom.some((c) => c.id === id)) return id; }
+  return 'c99';
+}
+function actionName(id) {
+  const si = SLOT_IDS.indexOf(id);
+  if (si >= 0) { const lab = cfg.slotLabels[si]; return '空位 ' + (si + 1) + (lab ? ' · ' + lab : ''); }
+  const c = customById(id);
+  if (c) return '自定义：' + c.label;
+  const row = KEYMAP_ROWS.find((r) => r.id === id);
+  if (row) return row.name.replace(/（.*?）/g, '');
+  const a = BUILTIN_ACTIONS.find((x) => x.id === id);
+  return a ? a.label : id;
+}
+function bindActionBtn(btn) {
+  const isKey = btn.dataset.key !== undefined;
+  const name = isKey ? btn.dataset.key : btn.dataset.btn;
+  if (!name) return;
+  const pool = isKey ? activeKeys : activeBtns;
+  const mode = btn.dataset.mode;
+  let timer = null;
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+    btn.classList.add('down');
+    // 连点同一个脉冲键时先松一次，保证服务端能识别为两次独立按键
+    if (mode === 'pulse' && pool.has(name)) {
+      pool.delete(name);
+      send(true);
+    }
+    pool.add(name);
+    send(true);
+    if (mode === 'pulse') {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        pool.delete(name);
+        btn.classList.remove('down');
+        send(true);
+      }, 150);
+    }
+  });
+  const release = () => {
+    if (mode === 'hold') {
+      clearTimeout(timer);
+      pool.delete(name);
+      btn.classList.remove('down');
+      send(true);
+    }
+  };
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointercancel', release);
+  btn.addEventListener('lostpointercapture', release);
+}
+function openSlotConfig() {
+  renderKeymapSheet();
+  openSheet($('keysSheet'));
+}
+function renderActions() {
+  const wrap = $('actions');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  cfg.actionOrder.forEach((id) => {
+    const si = SLOT_IDS.indexOf(id);
+    if (si >= 0) {
+      // 主界面两个自定义空位（名字 + 任意键盘键），未设置时显示「＋ 空位」
+      const keyId = cfg.keymap[id];
+      const configured = validKeyId(keyId);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'act slot' + (configured ? ' ready' : ' empty');
+      b.dataset.oid = id;
+      b.dataset.slot = id;
+      if (configured) b.dataset.keep = '1';
+      if (configured) {
+        b.dataset.key = id;
+        b.dataset.mode = 'pulse';
+        const lab = cfg.slotLabels[si] || ('自定义' + (si + 1));
+        b.innerHTML = '<span class="act-ico">✦</span><span class="act-txt">' + escapeHtml(lab) +
+          '</span><span class="act-key">' + escapeHtml(keyShort(keyId)) + '</span>';
+        b.title = lab + ' · 当前按键：' + keyLong(keyId) + '（可在设置 → 功能按键里改名字 / 按键）';
+      } else {
+        b.innerHTML = '<span class="act-ico">＋</span><span class="act-txt">空位 ' + (si + 1) + '</span><span class="act-key">设置</span>';
+        b.title = '自定义空位：点一下到设置里设置名字和键盘按键';
+        b.addEventListener('click', openSlotConfig);
+      }
+      wrap.appendChild(b);
+      return;
+    }
+    const c = customById(id);
+    if (c) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'act custom';
+      b.dataset.oid = id;
+      b.dataset.keep = '1';
+      b.dataset.key = c.id;
+      b.dataset.mode = c.mode;
+      b.innerHTML = '<span class="act-ico">✦</span><span class="act-txt">' + escapeHtml(c.label) +
+        '</span><span class="act-key">' + escapeHtml(actionKeyLabel(c.id)) + '</span>';
+      b.title = c.label + ' · 当前按键：' + keyLong(actionKeyId(c.id)) + ' · ' + (c.mode === 'hold' ? '按住触发' : '点按触发');
+      wrap.appendChild(b);
+      return;
+    }
+    const a = BUILTIN_ACTIONS.find((x) => x.id === id && !x.btn);
+    if (!a) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'act';
+    b.dataset.oid = id;
+    b.dataset.key = a.id;
+    b.dataset.mode = a.mode;
+    const stageBadge = (a.id === 'headlight' || a.id === 'wipers') ? '<span class="act-stage"></span>' : '';
+    b.innerHTML = '<span class="act-ico">' + a.ico + '</span><span class="act-txt">' + a.label +
+      '</span>' + stageBadge + '<span class="act-key">' + escapeHtml(actionKeyLabel(a.id)) + '</span>';
+    b.title = a.label + ' · 当前按键：' + keyLong(actionKeyId(a.id)) + '（可在设置 → 功能按键里改）';
+    wrap.appendChild(b);
+  });
+  wrap.querySelectorAll('.act').forEach(bindActionBtn);
+  const dashEl = $('dash');
+  if (dashEl) dashEl.classList.toggle('many', cfg.actionOrder.length > 8);
+  applyResponsiveActions();
+  invalidateSyncNodes();
+  syncActionStates(true);
+  renderOrderPreview();
+  refreshOrderIfOpen();
+}
+/* ---------- 屏幕尺寸自适应：小屏自动收起一行（或两行）次要按键，不丢配置 ---------- */
+function screenTier() {
+  const w = window.innerWidth, h = window.innerHeight;
+  if (w <= 540 || h <= 310) return 'tiny';   // 2 列 × 2 行 = 4 个核心按键
+  if (w <= 780 || h <= 380) return 'slim';   // 4 列 × 1 行 = 4 个按键（收起次要按键）
+  return 'full';                             // 4 列 × 2 行 = 8 个按键
+}
+function applyResponsiveActions() {
+  const wrap = $('actions');
+  if (!wrap) return;
+  const tier = screenTier();
+  wrap.classList.toggle('slim', tier === 'slim');
+  wrap.classList.toggle('tiny', tier === 'tiny');
+  const cap = tier === 'tiny' ? 4 : tier === 'slim' ? 4 : 8;
+  const items = Array.from(wrap.querySelectorAll('.act'));
+  let shown = items.length;
+  for (const b of items) b.classList.remove('slim-hide');
+  if (shown <= cap) return;
+  // 隐藏候选：未配置的空位 + 低优先级内置键（按 SLIM_HIDE_ORDER 从最不重要开始）；已配置空位和自定义键保留
+  const cands = [];
+  for (const b of items) {
+    const id = b.dataset.oid;
+    if (b.dataset.keep === '1') continue;
+    if (SLOT_IDS.indexOf(id) >= 0) cands.push({ b, rank: -1 });
+    else {
+      const rank = SLIM_HIDE_ORDER.indexOf(id);
+      if (rank >= 0) cands.push({ b, rank });
+    }
+  }
+  cands.sort((x, y) => x.rank - y.rank);
+  for (const c of cands) {
+    if (shown <= cap) break;
+    c.b.classList.add('slim-hide');
+    shown--;
+  }
+}
+/* ---------- 调整主界面按键顺序（空位 / 内置功能键 / 自定义按键 全部可调） ---------- */
+function refreshOrderIfOpen() {
+  const el = $('orderPicker');
+  if (el && !el.classList.contains('hidden')) renderOrderPicker();
+}
+function orderItemMeta(id) {
+  const si = SLOT_IDS.indexOf(id);
+  if (si >= 0) {
+    const kid = cfg.keymap[id];
+    const ready = validKeyId(kid);
+    return { id, ico: '✦', label: actionName(id), keyTxt: ready ? keyShort(kid) : '未设置', slot: true, ready };
+  }
+  const c = customById(id);
+  if (c) return { id, ico: '✦', label: c.label, keyTxt: actionKeyLabel(id), custom: true };
+  const a = BUILTIN_ACTIONS.find((x) => x.id === id && !x.btn);
+  return a ? { id, ico: a.ico, label: a.label, keyTxt: actionKeyLabel(id) } : null;
+}
+function renderOrderPreview() {
+  const box = $('orderPreview');
+  if (!box) return;
+  box.innerHTML = '';
+  cfg.actionOrder.forEach((id, idx) => {
+    const a = orderItemMeta(id);
+    if (!a) return;
+    const chip = document.createElement('span');
+    chip.className = 'op-chip' + (a.custom ? ' custom' : '') + (a.slot && !a.ready ? ' off' : '');
+    chip.dataset.oid = id;
+    chip.innerHTML = '<i>' + (idx + 1) + '</i>' + escapeHtml(a.label);
+    box.appendChild(chip);
+  });
+}
+function openOrderPicker() {
+  const el = $('orderPicker');
+  if (!el) return;
+  renderOrderPicker();
+  el.classList.remove('hidden');
+}
+function closeOrderPicker() {
+  const el = $('orderPicker');
+  if (el) el.classList.add('hidden');
+}
+function renderOrderPicker() {
+  const list = $('opList');
+  if (!list) return;
+  list.innerHTML = '';
+  cfg.actionOrder.forEach((id, idx) => {
+    const a = orderItemMeta(id);
+    if (!a) return;
+    const row = document.createElement('div');
+    row.className = 'op-row' + (a.slot && !a.ready ? ' off' : '') + (a.custom ? ' custom' : '');
+    row.dataset.oid = id;
+    const num = document.createElement('span');
+    num.className = 'op-no';
+    num.textContent = String(idx + 1);
+    const ico = document.createElement('span');
+    ico.className = 'op-ico';
+    ico.textContent = a.ico;
+    const name = document.createElement('span');
+    name.className = 'op-name';
+    name.textContent = a.label;
+    const key = document.createElement('span');
+    key.className = 'op-key';
+    key.textContent = a.keyTxt;
+    const left = document.createElement('button');
+    left.type = 'button';
+    left.className = 'op-mv op-left';
+    left.textContent = '‹';
+    left.title = '往前移一位';
+    left.disabled = idx === 0;
+    left.addEventListener('click', () => moveOrder(idx, -1));
+    const right = document.createElement('button');
+    right.type = 'button';
+    right.className = 'op-mv op-right';
+    right.textContent = '›';
+    right.title = '往后移一位';
+    right.disabled = idx === cfg.actionOrder.length - 1;
+    right.addEventListener('click', () => moveOrder(idx, 1));
+    row.append(num, ico, name, key, left, right);
+    list.appendChild(row);
+  });
+}
+function moveOrder(idx, dir) {
+  const j = idx + dir;
+  if (idx < 0 || idx >= cfg.actionOrder.length || j < 0 || j >= cfg.actionOrder.length) return;
+  const t = cfg.actionOrder[idx];
+  cfg.actionOrder[idx] = cfg.actionOrder[j];
+  cfg.actionOrder[j] = t;
+  saveCfg();
+  renderOrderPicker();
+  renderActions();
+  updateKeySummary();
+}
+function resetOrder() {
+  cfg.actionOrder = defaultActionOrder(cfg.custom);
+  saveCfg();
+  renderOrderPicker();
+  renderActions();
+  updateKeySummary();
+  toast('已恢复默认按键顺序');
+}
+
+function updateKeyLabelsOnStatic() {
+  document.querySelectorAll('.cc-k[data-k]').forEach((el) => {
+    const a = el.dataset.k;
+    el.textContent = keyShort(actionKeyId(a));
+    const btn = el.closest('.cc-btn');
+    if (btn) btn.title = '定速巡航 ' + (a === 'cruiseup' ? '加速' : '减速') + ' · 当前按键：' + keyLong(actionKeyId(a));
+  });
+  document.querySelectorAll('.wheel-keys .act-key[data-k]').forEach((el) => {
+    const a = el.dataset.k;
+    el.textContent = keyShort(actionKeyId(a));
+    const btn = el.closest('.act');
+    if (btn) btn.title = actionName(a) + ' · 当前按键：' + keyLong(actionKeyId(a)) + '（可在设置 → 功能按键里改）';
+  });
+}
+function setupActions() {
+  renderActions();
+  updateKeyLabelsOnStatic();
+  document.querySelectorAll('.cc-btn, .turn-btn, .wheel-keys .act').forEach(bindActionBtn);
+}
+
+/* ================= 按键映射 / 自定义按键（设置面板） ================= */
+let kpAction = null, kpGroup = 'common';
+function updateKeySummary() {
+  const el = $('keysSummary');
+  if (!el) return;
+  let mod = 0;
+  for (const a in DEFAULT_KEYMAP) if (cfg.keymap[a] !== DEFAULT_KEYMAP[a]) mod++;
+  const slotsOn = SLOT_IDS.filter((sid) => validKeyId(cfg.keymap[sid])).length;
+  const defOrd = defaultActionOrder(cfg.custom);
+  const ordMod = cfg.actionOrder.length !== defOrd.length || cfg.actionOrder.some((id, i) => id !== defOrd[i]);
+  el.textContent = (mod ? mod + ' 项已改' : '全部默认') + ' · 空位 ' + slotsOn + '/2 · 自定义 ' + cfg.custom.length + ' 个' + (ordMod ? ' · 顺序已调' : '');
+}
+function renderKeymapSheet() {
+  const grid = $('kmGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  renderSlotConfig();
+  KEYMAP_ROWS.forEach((r) => {
+    const row = document.createElement('div');
+    row.className = 'km-row';
+    const nm = document.createElement('span');
+    nm.className = 'km-name';
+    nm.textContent = r.name;
+    const kid = actionKeyId(r.id);
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'key-pill' + (kid !== DEFAULT_KEYMAP[r.id] ? ' mod' : '');
+    pill.dataset.action = r.id;
+    pill.textContent = keyShort(kid);
+    pill.title = '当前：' + keyLong(kid) + '（点一下修改）';
+    pill.addEventListener('click', () => openKeyPicker(r.id));
+    row.append(nm, pill);
+    grid.appendChild(row);
+  });
+  renderCustomList();
+  updateKeySummary();
+}
+function renderSlotConfig() {
+  const grid = $('slotGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  SLOT_IDS.forEach((sid, i) => {
+    const row = document.createElement('div');
+    row.className = 'km-row slot-row';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'custom-label slot-label';
+    inp.maxLength = 8;
+    inp.placeholder = '空位 ' + (i + 1) + ' 名字';
+    inp.value = cfg.slotLabels[i] || '';
+    inp.setAttribute('aria-label', '主界面空位 ' + (i + 1) + ' 名字');
+    inp.addEventListener('input', () => {
+      cfg.slotLabels[i] = inp.value.slice(0, 8);
+      saveCfg();
+      renderActions();
+    });
+    inp.addEventListener('blur', () => {
+      cfg.slotLabels[i] = (inp.value || '').trim().slice(0, 8);
+      inp.value = cfg.slotLabels[i];
+      saveCfg();
+      renderActions();
+    });
+    const kid = cfg.keymap[sid];
+    const configured = validKeyId(kid);
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'key-pill slot-pill' + (configured ? ' mod' : '');
+    pill.dataset.action = sid;
+    pill.textContent = configured ? keyShort(kid) : '设置';
+    pill.title = configured ? '当前：' + keyLong(kid) + '（点一下修改）' : '点一下为这个空位设置键盘按键';
+    pill.addEventListener('click', () => openKeyPicker(sid));
+    const clr = document.createElement('button');
+    clr.type = 'button';
+    clr.className = 'slot-clear';
+    clr.textContent = '×';
+    clr.title = '清空这个空位（名字与按键）';
+    clr.addEventListener('click', () => clearSlot(i));
+    row.append(inp, pill, clr);
+    grid.appendChild(row);
+  });
+}
+function clearSlot(i) {
+  const sid = SLOT_IDS[i];
+  delete cfg.keymap[sid];
+  cfg.slotLabels[i] = '';
+  activeKeys.delete(sid);
+  saveCfg();
+  syncKeymap();
+  renderKeymapSheet();
+  send(true);
+  toast('已清空空位 ' + (i + 1));
+}
+function renderCustomList() {
+  const list = $('customList');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!cfg.custom.length) {
+    const empty = document.createElement('div');
+    empty.className = 'custom-empty';
+    empty.textContent = '还没有自定义按键，可添加常用功能键（如挂车连接、车内灯、MOD 功能等），会显示在主界面按键网格里。';
+    list.appendChild(empty);
+  }
+  cfg.custom.forEach((c) => {
+    const row = document.createElement('div');
+    row.className = 'custom-row';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'custom-label';
+    inp.maxLength = 8;
+    inp.value = c.label;
+    inp.placeholder = '按钮文字（最多 8 字）';
+    inp.setAttribute('aria-label', '自定义按键文字');
+    inp.addEventListener('input', () => {
+      c.label = inp.value.slice(0, 8);
+      saveCfg();
+      renderActions();
+    });
+    inp.addEventListener('blur', () => {
+      if (!c.label.trim()) { c.label = '自定义'; inp.value = c.label; }
+      c.label = c.label.trim().slice(0, 8) || '自定义';
+      inp.value = c.label;
+      saveCfg();
+      renderActions();
+    });
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'key-pill' + (cfg.keymap[c.id] !== DEFAULT_KEYMAP[c.id] ? ' mod' : '');
+    pill.textContent = keyShort(cfg.keymap[c.id]);
+    pill.title = '当前：' + keyLong(cfg.keymap[c.id]) + '（点一下修改）';
+    pill.addEventListener('click', () => openKeyPicker(c.id));
+    const mode = document.createElement('button');
+    mode.type = 'button';
+    mode.className = 'custom-mode' + (c.mode === 'hold' ? ' hold' : '');
+    mode.textContent = c.mode === 'hold' ? '按住' : '点按';
+    mode.title = '点一下切换：点按（脉冲）/ 按住（长按保持）';
+    mode.addEventListener('click', () => {
+      c.mode = c.mode === 'hold' ? 'pulse' : 'hold';
+      saveCfg();
+      renderCustomList();
+      renderActions();
+    });
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'custom-del';
+    del.textContent = '×';
+    del.title = '删除这个自定义按键';
+    del.addEventListener('click', () => deleteCustom(c.id));
+    row.append(inp, pill, mode, del);
+    list.appendChild(row);
+  });
+  const add = $('addCustom');
+  if (add) {
+    add.disabled = cfg.custom.length >= MAX_CUSTOM;
+    add.textContent = cfg.custom.length >= MAX_CUSTOM ? '已达上限（' + MAX_CUSTOM + ' 个）' : '＋ 添加自定义按键';
+  }
+}
+const CUSTOM_FREE_KEYS = ['KeyU', 'KeyI', 'KeyY', 'KeyT', 'KeyG', 'KeyV', 'KeyB', 'KeyM', 'F6', 'F7', 'F8', 'KeyZ', 'KeyX', 'KeyN', 'KeyJ', 'KeyK'];
+function pickFreeKey(map) {
+  const used = new Set(Object.values(map));
+  return CUSTOM_FREE_KEYS.find((k) => !used.has(k)) || 'KeyU';
+}
+function addCustom() {
+  if (cfg.custom.length >= MAX_CUSTOM) return;
+  const id = nextCustomId();
+  const label = '自定义' + (cfg.custom.length + 1);
+  cfg.custom.push({ id, label, mode: 'pulse' });
+  cfg.keymap[id] = pickFreeKey(cfg.keymap);
+  if (cfg.actionOrder.indexOf(id) < 0) {
+    // 新自定义键默认插在空位之前，保持空位在最末（玩家手动调过的顺序只做最小插入）
+    const slotAt = cfg.actionOrder.findIndex((x) => SLOT_IDS.indexOf(x) >= 0);
+    if (slotAt < 0) cfg.actionOrder.push(id);
+    else cfg.actionOrder.splice(slotAt, 0, id);
+  }
+  saveCfg();
+  syncKeymap();
+  renderKeymapSheet();
+  renderActions();
+  toast('已添加自定义按键：' + label);
+  const list = $('customList');
+  if (list) {
+    const inputs = list.querySelectorAll('.custom-label');
+    const last = inputs[inputs.length - 1];
+    if (last) { try { last.focus(); last.select(); } catch (_) {} }
+  }
+}
+function deleteCustom(id) {
+  cfg.custom = cfg.custom.filter((c) => c.id !== id);
+  cfg.actionOrder = cfg.actionOrder.filter((x) => x !== id);
+  delete cfg.keymap[id];
+  activeKeys.delete(id);
+  saveCfg();
+  syncKeymap();
+  renderKeymapSheet();
+  renderActions();
+  send(true);
+  toast('已删除自定义按键');
+}
+function openKeyPicker(actionId) {
+  kpAction = actionId;
+  kpGroup = 'common';
+  const cur = cfg.keymap[actionId];
+  $('kpTitle').textContent = '选择按键 · ' + actionName(actionId);
+  $('kpSub').textContent = '当前：' + keyLong(cur) + '　点一下要改成的键盘按键';
+  renderKeyPicker();
+  $('keyPicker').classList.remove('hidden');
+}
+function closeKeyPicker() {
+  const el = $('keyPicker');
+  if (el) el.classList.add('hidden');
+  kpAction = null;
+}
+function renderKeyPicker() {
+  const tabs = $('kpTabs');
+  if (!tabs) return;
+  tabs.innerHTML = '';
+  KEY_GROUPS.forEach((g) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'kp-tab' + (g.id === kpGroup ? ' on' : '');
+    b.textContent = g.name;
+    b.addEventListener('click', () => { kpGroup = g.id; renderKeyPicker(); });
+    tabs.appendChild(b);
+  });
+  const grid = $('kpGrid');
+  grid.innerHTML = '';
+  const cur = kpAction ? cfg.keymap[kpAction] : '';
+  Object.keys(KEY_DEFS).forEach((id) => {
+    const d = KEY_DEFS[id];
+    if (d.group !== kpGroup) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'kp-key' + (id === cur ? ' on' : '');
+    b.dataset.keyId = id;
+    b.innerHTML = '<span>' + escapeHtml(d.label) + '</span>' + (d.short !== d.label ? '<small>' + escapeHtml(d.short) + '</small>' : '');
+    b.addEventListener('click', () => pickKey(id));
+    grid.appendChild(b);
+  });
+}
+function pickKey(keyId) {
+  if (!kpAction || !validKeyId(keyId)) return;
+  const act = kpAction;
+  const others = Object.keys(cfg.keymap).filter((a) => a !== act && cfg.keymap[a] === keyId);
+  cfg.keymap[act] = keyId;
+  const si = SLOT_IDS.indexOf(act);
+  if (si >= 0 && !cfg.slotLabels[si]) cfg.slotLabels[si] = '自定义' + (si + 1);
+  saveCfg();
+  syncKeymap();
+  renderKeymapSheet();
+  renderActions();
+  closeKeyPicker();
+  toast(actionName(act) + ' → ' + keyLong(keyId) + (others.length ? '（与「' + actionName(others[0]) + '」同键）' : ''));
+}
+function resetKeymap() {
+  for (const a in DEFAULT_KEYMAP) cfg.keymap[a] = DEFAULT_KEYMAP[a];
+  for (const sid of SLOT_IDS) { delete cfg.keymap[sid]; activeKeys.delete(sid); }
+  cfg.slotLabels = ['', ''];
+  const map = Object.assign({}, cfg.keymap);
+  cfg.custom.forEach((c) => {
+    const k = pickFreeKey(map);
+    cfg.keymap[c.id] = k;
+    map[c.id] = k;
+  });
+  saveCfg();
+  syncKeymap();
+  renderKeymapSheet();
+  renderActions();
+  toast('已恢复默认按键映射');
+}
+function currentKeymap() {
+  const m = {};
+  for (const a in DEFAULT_KEYMAP) m[a] = cfg.keymap[a] || DEFAULT_KEYMAP[a];
+  cfg.custom.forEach((c) => { if (cfg.keymap[c.id]) m[c.id] = cfg.keymap[c.id]; });
+  SLOT_IDS.forEach((sid) => { if (validKeyId(cfg.keymap[sid])) m[sid] = cfg.keymap[sid]; });
+  return m;
+}
+function sendKeymap() {
+  if (!wsOpen || !ws) return;
+  try { ws.send(JSON.stringify({ type: 'keymap', map: currentKeymap() })); } catch (_) {}
+}
+function syncKeymap() {
+  sendKeymap();
+  updateKeyLabelsOnStatic();
+  renderActions();
+  updateKeySummary();
+}
+
+/* ================= WebSocket ================= */
+let ws = null, wsOpen = false;
+function setConn(cls, text) {
+  $('connBadge').className = 'conn ' + cls;
+  $('connText').textContent = text;
+}
+function connect() {
+  if (!pair) return;
+  let w;
+  try {
+    w = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') +
+      location.host + '/ws?p=' + encodeURIComponent(pair));
+  } catch (_) {
+    setConn('err', '地址无效');
+    return;
+  }
+  ws = w;
+  w.onopen = () => {
+    if (ws !== w) return;
+    wsOpen = true;
+    setConn('on', '已连接');
+    sendKeymap();       // 连接后立即把手机端保存的按键映射发给电脑端
+  };
+  w.onclose = () => {
+    if (ws !== w) return;
+    wsOpen = false;
+    setConn('off', '重连中…');
+    tele = { state: 'off' };
+    renderTelemetry();
+    setTimeout(connect, 1200);
+  };
+  w.onerror = () => {};
+  w.onmessage = (e) => {
+    try {
+      const m = JSON.parse(e.data);
+      if (m && m.type === 'hello') {
+        serverMode = m.mode === 'keyboard' ? 'keyboard' : 'pad';
+        updateLookLock();
+        setConn('on', '已连接');
+      } else if (m && m.type === 'telemetry') {
+        applyTelemetry(m.data);
+      }
+    } catch (_) {}
+  };
+}
+let lastSendAt = 0;
+function refreshPedals() {
+  thrOut = applyPedal(throttle);
+  brakeOut = applyPedal(brake);
+}
+function send(force) {
+  if (!wsOpen) return;
+  const now = performance.now();
+  if (!force && now - lastSendAt < 8) return;  // 最高约 125Hz，避免无意义堆包
+  lastSendAt = now;
+  const fx = cfg.lookFlipX ? -1 : 1;
+  const fy = cfg.lookFlipY ? -1 : 1;
+  const lockLook = serverMode === 'keyboard';
+  try {
+    ws.send(JSON.stringify({
+      lx: round3(steerDisp), thr: round3(thrOut), brk: round3(brakeOut),
+      vx: lockLook ? 0 : round3(lookX * fx), vy: lockLook ? 0 : round3(lookY * fy),
+      btn: Array.from(activeBtns), keys: Array.from(activeKeys), gear
+    }));
+  } catch (_) {}
+}
+// 方向盘/按键等即时输入：立刻跟随并推送（虚拟手柄走绝对值转向，手指到哪游戏内就到哪，不再二次平滑）
+function quickSteer() {
+  steerTarget = computeSteer();
+  steerDisp = steerTarget;
+  updateWheelVisual(false);
+  send(true);
+}
+
+/* ================= 渲染 ================= */
+const ui = { bPct: NaN, bCm: '', tPct: NaN, tCm: '' };
+function renderPedal(el, pctEl, cmEl, raw, out, prefix) {
+  el.style.setProperty('--v', out.toFixed(3));
+  const p = Math.round(out * 100);
+  if (ui[prefix + 'Pct'] !== p) {
+    ui[prefix + 'Pct'] = p;
+    pctEl.innerHTML = p + '<small>%</small>';
+  }
+  const cm = raw * el.clientHeight / 37.795;
+  const txt = cm >= 0.15 ? '滑了 ' + cm.toFixed(1) + ' cm' : '松开';
+  if (ui[prefix + 'Cm'] !== txt) {
+    ui[prefix + 'Cm'] = txt;
+    cmEl.textContent = txt;
+  }
+}
+function render(now) {
+  updateWheelVisual(false);
+  renderPedal($('brake'), $('brakePct'), $('brakeCm'), brake, brakeOut, 'b');
+  renderPedal($('throttle'), $('thrPct'), $('thrCm'), throttle, thrOut, 't');
+}
+
+/* ================= 主循环 ================= */
+function frame(now) {
+  if (!running) return;
+  const dt = clamp(now - lastFrame, 1, 100);
+  lastFrame = now;
+
+  // 松手自动回正：屏幕方向盘平滑弹回中间
+  if (cfg.autoCenter && !wheelTouching && wheelAngle !== 0) {
+    wheelAngle += (0 - wheelAngle) * (1 - Math.pow(0.5, dt / 70));
+    if (Math.abs(wheelAngle) < 0.05) wheelAngle = 0;
+  }
+  steerTarget = computeSteer();
+  // 直接跟随屏幕方向盘转角：手机端松手回正时 wheelAngle 本身已平滑回弹，这里不再叠加延迟
+  steerDisp = steerTarget;
+
+  // 视野回正动画：松手后按 lookBack 秒（三次缓出）平滑回到正前方
+  if (lookRet) {
+    const k = clamp((now - lookRet.t0) / lookRet.dur, 0, 1);
+    const e = 1 - Math.pow(1 - k, 3);
+    lookX = lookRet.x0 * (1 - e);
+    lookY = lookRet.y0 * (1 - e);
+    if (k >= 1) {
+      lookX = 0; lookY = 0; lookRet = null;
+    }
+    updateLookKnob(false);
+  }
+
+  refreshPedals();
+  render(now);
+  send(false);
+  requestAnimationFrame(frame);
+}
+
+/* ================= 面板 UI 绑定 ================= */
+function presetById(id) { return PRESETS.find((p) => p.id === id); }
+
+function buildPresets() {
+  const grid = $('presetGrid');
+  grid.innerHTML = '';
+  PRESETS.forEach((p) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'preset-card';
+    card.dataset.id = p.id;
+    card.innerHTML =
+      '<div class="pc-head"><span class="pc-name">' + p.name + '</span>' +
+      (p.id === 'truck' ? '<span class="pc-tag">欧卡推荐</span>' : '') +
+      '</div>' +
+      '<div class="pc-sub">' + p.sub + '</div>' +
+      '<div class="pc-params">' + p.lock + '° 总角度 · 1:1 线性 · 死区 ' + p.deadzone + '% · 踏板 ' + p.pedalCurve.toFixed(2) + '</div>';
+    card.addEventListener('click', () => applyPreset(p));
+    grid.appendChild(card);
+  });
+}
+
+function buildThemes() {
+  const wrap = $('themeSwatches');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  THEMES.forEach((t) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch';
+    b.dataset.id = t.id;
+    b.innerHTML = '<i style="--sw1:' + t.c1 + ';--sw2:' + t.c2 + '"></i>' + t.name;
+    b.addEventListener('click', () => {
+      cfg.accent = t.c1;
+      cfg.accent2 = t.c2;
+      cfg.theme = t.id;
+      saveCfg();
+      applyTheme();
+      syncSettingsUI();
+      toast('配色：' + t.name);
+    });
+    wrap.appendChild(b);
+  });
+}
+function updateThemeUI() {
+  document.querySelectorAll('.swatch').forEach((b) => {
+    const t = THEMES.find((x) => x.id === b.dataset.id);
+    const on = !!t && cfg.theme === t.id &&
+      (cfg.accent || '').toLowerCase() === t.c1 && (cfg.accent2 || '').toLowerCase() === t.c2;
+    b.classList.toggle('on', on);
+  });
+}
+
+function syncSettingsUI() {
+  const p = presetById(cfg.preset);
+  $('presetName').textContent = p ? p.name : '自定义';
+  document.querySelectorAll('.preset-card').forEach((c) => {
+    c.classList.toggle('active', c.dataset.id === cfg.preset);
+  });
+  $('lock').value = cfg.lock;
+  $('lockVal').textContent = cfg.lock;
+  $('deadzone').value = cfg.deadzone;
+  $('dzVal').textContent = Math.round(cfg.deadzone * 10) / 10;
+  $('curve').value = cfg.curve;
+  $('curveVal').textContent = (+cfg.curve).toFixed(2);
+  $('pedalCurve').value = cfg.pedalCurve;
+  $('pedalCurveVal').textContent = (+cfg.pedalCurve).toFixed(2);
+  $('autoCenter').checked = !!cfg.autoCenter;
+  $('lookSens').value = cfg.lookSens;
+  $('lookSensVal').textContent = (+cfg.lookSens).toFixed(1);
+  $('lookBackVal').textContent = (+cfg.lookBack).toFixed(+cfg.lookBack === Math.round(+cfg.lookBack) ? 0 : 1);
+  document.querySelectorAll('#lookBackSeg button').forEach((b) => {
+    b.classList.toggle('on', Math.abs(+b.dataset.v - +cfg.lookBack) < 0.01);
+  });
+  $('lookFlipX').checked = !!cfg.lookFlipX;
+  $('lookFlipY').checked = !!cfg.lookFlipY;
+  const ap = $('accentPick'), ap2 = $('accent2Pick');
+  if (ap) ap.value = cfg.accent;
+  if (ap2) ap2.value = cfg.accent2;
+  updateThemeUI();
+  updateWheelVisual(true);
+}
+
+function applyPreset(p) {
+  cfg.preset = p.id;
+  cfg.lock = p.lock;
+  cfg.deadzone = p.deadzone;
+  cfg.curve = p.curve;
+  cfg.pedalCurve = p.pedalCurve;
+  wheelAngle = clamp(wheelAngle, -cfg.lock / 2, cfg.lock / 2);
+  saveCfg();
+  syncSettingsUI();
+  closeSheets();
+  toast('已切换预设：' + p.name);
+}
+
+/* ---------- 使用教程（首次进入自动弹出，之后在设置里查看） ---------- */
+let tutorialOpen = false;
+function tutorialSeen() {
+  try { if (localStorage.getItem(TUT_KEY) === '1') return true; } catch (_) {}
+  try {
+    if (window.PW && typeof window.PW.tutorialSeen === 'function' && window.PW.tutorialSeen()) return true;
+  } catch (_) {}
+  return false;
+}
+function markTutorialSeen() {
+  try { localStorage.setItem(TUT_KEY, '1'); } catch (_) {}
+  try {
+    if (window.PW && typeof window.PW.markTutorialSeen === 'function') window.PW.markTutorialSeen();
+  } catch (_) {}
+}
+const TUT_STEPS = 4;
+let tutStep = 0, tutFirstRun = false;
+function renderTutorial() {
+  const el = $('tutorialSheet');
+  if (!el) return;
+  el.querySelectorAll('.tut-tab').forEach((b) => b.classList.toggle('on', +b.dataset.step === tutStep));
+  el.querySelectorAll('.tut-pane').forEach((p) => p.classList.toggle('active', +p.dataset.step === tutStep));
+  const body = $('tutBody');
+  if (body) body.scrollTop = 0;
+  const prev = $('tutPrev'), next = $('tutNext'), step = $('tutStep');
+  if (step) step.textContent = String(tutStep + 1);
+  const last = tutStep === TUT_STEPS - 1;
+  if (prev) prev.classList.toggle('hidden', tutStep === 0);
+  if (next) next.textContent = last ? (tutFirstRun ? '我知道了，开始驾驶' : '关闭教程') : '下一步 →';
+}
+function tutGo(step) {
+  tutStep = clamp(step, 0, TUT_STEPS - 1);
+  renderTutorial();
+}
+function openTutorial(firstRun) {
+  const el = $('tutorialSheet');
+  if (!el) return;
+  tutFirstRun = !!firstRun;
+  const sub = el.querySelector('.sheet-sub');
+  if (sub) sub.textContent = firstRun ? '第一次使用？跟着 4 步走一遍就会了' : '四步看懂全部操作';
+  tutStep = 0;
+  openSheet(el);
+  tutorialOpen = true;
+  el.dataset.mode = firstRun ? 'first' : 'view';
+  renderTutorial();
+}
+function openSheet(el) {
+  closeSheets();
+  $('mask').classList.remove('hidden');
+  el.classList.remove('hidden');
+}
+function closeSheets() {
+  $('mask').classList.add('hidden');
+  $('presetSheet').classList.add('hidden');
+  $('settingsSheet').classList.add('hidden');
+  const ks = $('keysSheet');
+  if (ks) ks.classList.add('hidden');
+  closeKeyPicker();
+  closeOrderPicker();
+  const tut = $('tutorialSheet');
+  if (tut && !tut.classList.contains('hidden')) {
+    tut.classList.add('hidden');
+    if (tutorialOpen) { tutorialOpen = false; markTutorialSeen(); }
+  }
+}
+
+function markCustom() {
+  if (cfg.preset !== 'custom') cfg.preset = 'custom';
+}
+function bindSettings() {
+  $('presetBtn').addEventListener('click', () => openSheet($('presetSheet')));
+  $('settingsBtn').addEventListener('click', () => openSheet($('settingsSheet')));
+  $('mask').addEventListener('click', closeSheets);
+  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheets));
+  $('saveCfg').addEventListener('click', () => { saveCfg(); closeSheets(); toast('设置已保存'); });
+
+  // 功能按键 / 按键映射面板
+  const openKeys = $('openKeysBtn');
+  if (openKeys) openKeys.addEventListener('click', () => {
+    renderKeymapSheet();
+    openSheet($('keysSheet'));
+  });
+  const keysDone = $('keysDone');
+  if (keysDone) keysDone.addEventListener('click', closeSheets);
+  const addCustomBtn = $('addCustom');
+  if (addCustomBtn) addCustomBtn.addEventListener('click', addCustom);
+  const resetKeysBtn = $('resetKeys');
+  if (resetKeysBtn) resetKeysBtn.addEventListener('click', resetKeymap);
+  const kpClose = $('kpClose');
+  if (kpClose) kpClose.addEventListener('click', closeKeyPicker);
+  const kpOverlay = $('keyPicker');
+  if (kpOverlay) kpOverlay.addEventListener('click', (e) => { if (e.target === kpOverlay) closeKeyPicker(); });
+  const openOrder = $('openOrderBtn');
+  if (openOrder) openOrder.addEventListener('click', openOrderPicker);
+  const opReset = $('opReset');
+  if (opReset) opReset.addEventListener('click', resetOrder);
+  const opClose = $('opClose');
+  if (opClose) opClose.addEventListener('click', closeOrderPicker);
+  const opOverlay = $('orderPicker');
+  if (opOverlay) opOverlay.addEventListener('click', (e) => { if (e.target === opOverlay) closeOrderPicker(); });
+
+  const tutBtn = $('tutorialBtn');
+  if (tutBtn) tutBtn.addEventListener('click', () => openTutorial(false));
+  document.querySelectorAll('.tut-tab').forEach((b) => {
+    b.addEventListener('click', () => tutGo(+b.dataset.step));
+  });
+  const tutPrev = $('tutPrev'), tutNext = $('tutNext');
+  if (tutPrev) tutPrev.addEventListener('click', () => tutGo(tutStep - 1));
+  if (tutNext) tutNext.addEventListener('click', () => {
+    if (tutStep < TUT_STEPS - 1) tutGo(tutStep + 1);
+    else closeSheets();           // 最后一步：关闭并记住已看过教程
+  });
+
+  const bindSlider = (id, key, after) => {
+    $(id).addEventListener('input', (e) => {
+      cfg[key] = +e.target.value;
+      markCustom();
+      saveCfg();
+      if (after) after();
+      syncSettingsUI();
+    });
+  };
+  bindSlider('lock', 'lock', () => {
+    wheelAngle = clamp(wheelAngle, -cfg.lock / 2, cfg.lock / 2);
+  });
+  bindSlider('deadzone', 'deadzone');
+  bindSlider('curve', 'curve');
+  bindSlider('pedalCurve', 'pedalCurve');
+
+  $('autoCenter').addEventListener('change', (e) => {
+    cfg.autoCenter = e.target.checked;
+    saveCfg();
+    syncSettingsUI();
+  });
+
+  // 视野操控设置
+  const bindLook = (id, key, fmt) => {
+    $(id).addEventListener('input', (e) => {
+      cfg[key] = +e.target.value;
+      saveCfg();
+      syncSettingsUI();
+    });
+  };
+  bindLook('lookSens', 'lookSens');
+  // 松手回正速度：0.5s / 1s / 2s / 3s / 5s
+  document.querySelectorAll('#lookBackSeg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      cfg.lookBack = +b.dataset.v || 1;
+      saveCfg();
+      syncSettingsUI();
+      toast('视野松手回正速度：' + b.textContent);
+    });
+  });
+  $('lookFlipX').addEventListener('change', (e) => {
+    cfg.lookFlipX = e.target.checked;
+    saveCfg();
+    send(true);
+  });
+  $('lookFlipY').addEventListener('change', (e) => {
+    cfg.lookFlipY = e.target.checked;
+    saveCfg();
+    send(true);
+  });
+
+  // 界面配色：取色器自定义主色 / 辅色
+  const bindPick = (id, key) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('input', (e) => {
+      cfg[key] = String(e.target.value || '').toLowerCase();
+      cfg.theme = 'custom';
+      saveCfg();
+      applyTheme();
+      updateThemeUI();
+    });
+  };
+  bindPick('accentPick', 'accent');
+  bindPick('accent2Pick', 'accent2');
+
+  $('resetCfg').addEventListener('click', () => {
+    cfg = defaultCfg();
+    wheelAngle = 0;
+    gear = 'N'; gearManualUntil = 0; syncGearUI(false);
+    lookX = 0; lookY = 0; lookRet = null;
+    activeKeys.clear();
+    applyTheme();
+    saveCfg();
+    syncSettingsUI();
+    syncKeymap();
+    renderKeymapSheet();
+    updateLookKnob(true);
+    send(true);
+    toast('已恢复默认设置');
+  });
+  $('centerBtn').addEventListener('click', centerWheel);
+
+  // 仅在原生 App 内显示：断开当前电脑，回到配对页重新搜索
+  const pairAgain = $('pairAgain');
+  if (pairAgain && window.PW) {
+    pairAgain.classList.remove('hidden');
+    pairAgain.addEventListener('click', () => {
+      closeSheets();
+      if (window.PW.reset) window.PW.reset();
+    });
+  }
+}
+
+/* ================= 进入应用 ================= */
+function enterApp() {
+  $('app').classList.remove('hidden');
+  connect();
+  running = true;
+  requestAnimationFrame((t) => {
+    lastFrame = t;
+    frame(t);
+  });
+}
+
+/* ================= 启动 ================= */
+function boot() {
+  if (!pair) {
+    $('needPair').classList.remove('hidden');
+    return;
+  }
+  if (cfgMigrated) saveCfg();       // 旧配置迁移结果落盘，避免下次再读旧挡位
+  applyTheme();
+  buildGauge();
+  buildWheel();
+  buildPresets();
+  buildThemes();
+  bindSettings();
+  setupWheel();
+  setupLook();
+  setupPedal($('brake'), (v) => { brake = v; });
+  setupPedal($('throttle'), (v) => { throttle = v; });
+  setupGear();
+  setupActions();
+  syncSettingsUI();
+  updateKeySummary();
+  renderTelemetry();
+  enterApp();
+  // 首次下载安装 / 首次进入：自动弹出使用教程（关掉后记住，不再打扰）
+  if (!tutorialSeen()) {
+    setTimeout(() => { if (!tutorialOpen) openTutorial(true); }, 280);
+  }
+}
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(applyResponsiveActions, 60);
+});
+window.addEventListener('orientationchange', () => setTimeout(applyResponsiveActions, 120));
+
+boot();
+})();

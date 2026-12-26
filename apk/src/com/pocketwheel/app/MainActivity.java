@@ -1,0 +1,592 @@
+package com.pocketwheel.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.net.Uri;
+import android.net.http.SslError;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Phonewheel 掌舵 · 手机端
+ * WebView 全屏容器：加载电脑端下发的控制页面（横向锁定、沉浸式全屏、常亮）。
+ * 首次使用显示配对页（assets/setup.html）：局域网 UDP 自动搜索电脑，输入配对码后记住，
+ * 以后打开 App 直接进入驾驶界面。
+ */
+public class MainActivity extends Activity {
+    private static final String TAG = "Phonewheel";
+    private static final int DISCOVERY_PORT = 47777;
+    private static final String PROBE = "PHONEWHEEL_DISCOVER";
+    private static final String SETUP_URL = "file:///android_asset/setup.html";
+    private static final int DEFAULT_PORT = 8443;
+
+    private WebView web;
+    private SharedPreferences prefs;
+    private boolean onSetup = true;
+    private boolean autoRetried = false;
+
+    // 陀螺仪兜底：WebView 若没有派发 deviceorientation 事件，直接读取系统旋转矢量传感器
+    private SensorManager sensorMgr;
+    private Sensor rotationSensor;
+    private SensorEventListener sensorListener;
+    private boolean sensorWanted = false;
+    private boolean sensorRegistered = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences("pw", MODE_PRIVATE);
+
+        Window win = getWindow();
+        win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        win.setStatusBarColor(0x00000000);
+        win.setNavigationBarColor(0x00000000);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = win.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            win.setAttributes(lp);
+        }
+
+        web = new WebView(this);
+        web.setBackgroundColor(0xFF0A0E13);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setVerticalScrollBarEnabled(false);
+        web.setHorizontalScrollBarEnabled(false);
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        s.setTextZoom(100);
+
+        web.addJavascriptInterface(new Bridge(), "PW");
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                onSetup = url != null && url.startsWith("file:///android_asset/");
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                // 电脑端使用本地自签证书：仅对本机/局域网地址放行，其余域名一律拒绝
+                String host = "";
+                try {
+                    host = Uri.parse(error.getUrl()).getHost();
+                } catch (Exception ignored) {
+                }
+                if (host != null && (isPrivateHost(host) || host.equals(prefs.getString("ip", "")))) {
+                    handler.proceed();
+                } else {
+                    handler.cancel();
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (Build.VERSION.SDK_INT >= 23 && request != null && request.isForMainFrame()) {
+                    handleMainFrameError();
+                }
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                if (Build.VERSION.SDK_INT < 23) handleMainFrameError();
+            }
+        });
+
+        openSavedOrSetup();
+    }
+
+    /* ---------------- 连接流程 ---------------- */
+
+    private String savedUrl() {
+        String code = prefs.getString("code", "");
+        String ip = prefs.getString("ip", "");
+        int port = prefs.getInt("port", DEFAULT_PORT);
+        if (code.isEmpty() || ip.isEmpty() || port <= 0 || port > 65535) return null;
+        return "https://" + ip + ":" + port + "/?p=" + code;
+    }
+
+    private void openSavedOrSetup() {
+        String url = savedUrl();
+        if (url == null) {
+            loadSetup();
+        } else {
+            onSetup = false;
+            autoRetried = false;
+            web.loadUrl(url);
+        }
+    }
+
+    private void loadSetup() {
+        onSetup = true;
+        web.loadUrl(SETUP_URL);
+    }
+
+    private void handleMainFrameError() {
+        if (onSetup || isFinishing()) return;
+        if (!autoRetried) {
+            // 电脑 IP 可能变了或端口被占用换了端口：自动在局域网重新搜索一次
+            autoRetried = true;
+            runDiscovery(new DiscoverCb() {
+                @Override
+                public void onResult(List<JSONObject> list) {
+                    JSONObject pick = pickServer(list);
+                    if (pick != null) {
+                        prefs.edit()
+                                .putString("ip", pick.optString("ip", prefs.getString("ip", "")))
+                                .putInt("port", pick.optInt("https_port", DEFAULT_PORT))
+                                .apply();
+                        String url = savedUrl();
+                        if (url != null) {
+                            onSetup = false;
+                            web.loadUrl(url);
+                            return;
+                        }
+                    }
+                    showErrorDialog();
+                }
+            });
+        } else {
+            showErrorDialog();
+        }
+    }
+
+    private void showErrorDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("连接不上电脑")
+                .setMessage("请确认：\n· 电脑端 Phonewheel.exe 已启动\n· 手机和电脑在同一个 Wi-Fi\n· Windows 防火墙已允许 Phonewheel 访问专用网络")
+                .setPositiveButton("重试", (d, w) -> openSavedOrSetup())
+                .setNeutralButton("重新配对", (d, w) -> {
+                    prefs.edit().remove("code").remove("ip").apply();
+                    loadSetup();
+                })
+                .setNegativeButton("退出", (d, w) -> finish())
+                .setCancelable(false)
+                .show();
+    }
+
+    private static boolean isPrivateHost(String host) {
+        if (host == null) return false;
+        if (host.equals("localhost") || host.equals("127.0.0.1")) return true;
+        if (host.startsWith("192.168.") || host.startsWith("10.")) return true;
+        if (host.startsWith("172.")) {
+            String[] p = host.split("\\.");
+            if (p.length == 4) {
+                try {
+                    int b = Integer.parseInt(p[1]);
+                    return b >= 16 && b <= 31;
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String[] parseAddr(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.startsWith("http://")) s = s.substring(7);
+        if (s.startsWith("https://")) s = s.substring(8);
+        int slash = s.indexOf('/');
+        if (slash >= 0) s = s.substring(0, slash);
+        String host = s;
+        String port = String.valueOf(DEFAULT_PORT);
+        int c = s.lastIndexOf(':');
+        if (c > 0 && c < s.length() - 1) {
+            host = s.substring(0, c);
+            port = s.substring(c + 1);
+        }
+        return new String[]{host.trim(), port.trim()};
+    }
+
+    private JSONObject pickServer(List<JSONObject> list) {
+        if (list == null || list.isEmpty()) return null;
+        String saved = prefs.getString("ip", "");
+        for (JSONObject o : list) {
+            if (saved != null && !saved.isEmpty() && saved.equals(o.optString("ip"))) return o;
+        }
+        return list.get(0);
+    }
+
+    /* ---------------- 局域网自动发现（UDP 广播） ---------------- */
+
+    private interface DiscoverCb {
+        void onResult(List<JSONObject> list);
+    }
+
+    private void runDiscovery(final DiscoverCb cb) {
+        new Thread(() -> {
+            List<JSONObject> out = new ArrayList<>();
+            Set<String> seen = new HashSet<>();
+            DatagramSocket sock = null;
+            try {
+                sock = new DatagramSocket();
+                sock.setBroadcast(true);
+                sock.setSoTimeout(250);
+                byte[] probe = PROBE.getBytes(StandardCharsets.UTF_8);
+
+                Set<String> targets = new HashSet<>();
+                targets.add("255.255.255.255");
+                try {
+                    for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                        if (!ni.isUp() || ni.isLoopback()) continue;
+                        for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                            if (ia.getBroadcast() != null) targets.add(ia.getBroadcast().getHostAddress());
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+
+                for (int round = 0; round < 2; round++) {
+                    for (String t : targets) {
+                        try {
+                            sock.send(new DatagramPacket(probe, probe.length,
+                                    InetAddress.getByName(t), DISCOVERY_PORT));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+
+                long end = System.currentTimeMillis() + 1600;
+                byte[] buf = new byte[1024];
+                while (System.currentTimeMillis() < end) {
+                    try {
+                        DatagramPacket r = new DatagramPacket(buf, buf.length);
+                        sock.receive(r);
+                        String txt = new String(r.getData(), r.getOffset(), r.getLength(), StandardCharsets.UTF_8);
+                        JSONObject o = new JSONObject(txt);
+                        String appId = o.optString("app");
+                        if (!"Phonewheel".equals(appId) && !"PocketWheel".equals(appId)) continue;
+                        String ip = o.optString("ip", "");
+                        if (ip.isEmpty()) ip = r.getAddress().getHostAddress();
+                        int port = o.optInt("https_port", DEFAULT_PORT);
+                        String key = ip + ":" + port;
+                        if (!seen.add(key)) continue;
+                        JSONObject c = new JSONObject();
+                        c.put("name", o.optString("name", "电脑"));
+                        c.put("ip", ip);
+                        c.put("https_port", port);
+                        out.add(c);
+                    } catch (SocketTimeoutException te) {
+                        // 继续等到超时截止
+                    } catch (Exception e) {
+                        Log.w(TAG, "bad discovery packet", e);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "discovery failed", e);
+            } finally {
+                if (sock != null) sock.close();
+            }
+            final List<JSONObject> res = out;
+            runOnUiThread(() -> cb.onResult(res));
+        }, "pw-discover").start();
+    }
+
+    /* ---------------- 原生陀螺仪：旋转矢量四元数 → 绕屏幕法线的相对转角 ----------------
+     * 不用磁力计/指南针方位角（alpha）：手机静止时也会被环境磁场带得乱跳。
+     * 改用 TYPE_GAME_ROTATION_VECTOR（陀螺仪+重力）得到姿态四元数，相对校准姿态 qCal 做
+     * q_rel = conj(qCal) * q，取绕机身 Z 轴（屏幕法线）的扭转角作为转向角，
+     * 取绕机身 Y 轴（长边）的扭转角作为倾斜模式的倾角。静止时读数稳定在 0° 附近。
+     */
+
+    private final float[] qCal = new float[4];    // 校准姿态四元数 [w,x,y,z]
+    private final float[] lastQ = new float[4];   // 最近一帧姿态
+    private final float[] tmpQ = new float[4];
+    private boolean haveCal = false;
+    private boolean haveLast = false;
+    private final Object qLock = new Object();
+
+    private void startNativeSensor() {
+        if (sensorMgr == null) sensorMgr = (SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sensorMgr == null || sensorRegistered) return;
+        if (rotationSensor == null) {
+            rotationSensor = sensorMgr.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+            if (rotationSensor == null) rotationSensor = sensorMgr.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+        }
+        if (rotationSensor == null) {
+            Log.w(TAG, "no rotation sensor on this device");
+            runOnUiThread(() -> {
+                WebView w = web;
+                if (w != null) {
+                    w.evaluateJavascript("window.__pwNatUnavailable&&window.__pwNatUnavailable()", null);
+                }
+            });
+            return;
+        }
+        if (sensorListener == null) {
+            sensorListener = new SensorEventListener() {
+                @Override
+                public void onSensorChanged(SensorEvent e) {
+                    WebView w = web;
+                    if (w == null) return;
+                    try {
+                        SensorManager.getQuaternionFromVector(tmpQ, e.values); // [w, x, y, z]
+                        float qw = tmpQ[0], qx = tmpQ[1], qy = tmpQ[2], qz = tmpQ[3];
+                        float steerDeg;
+                        float tiltDeg;
+                        synchronized (qLock) {
+                            if (!haveCal) {
+                                qCal[0] = qw; qCal[1] = qx; qCal[2] = qy; qCal[3] = qz;
+                                haveCal = true;
+                            }
+                            lastQ[0] = qw; lastQ[1] = qx; lastQ[2] = qy; lastQ[3] = qz;
+                            haveLast = true;
+                            // conj(qCal) = [cw, -cx, -cy, -cz]
+                            float cw = qCal[0], cx = -qCal[1], cy = -qCal[2], cz = -qCal[3];
+                            float rw = cw * qw - cx * qx - cy * qy - cz * qz;
+                            float rx = cw * qx + cx * qw + cy * qz - cz * qy;
+                            float ry = cw * qy - cx * qz + cy * qw + cz * qx;
+                            float rz = cw * qz + cx * qy - cy * qx + cz * qw;
+                            if (rw < 0) { rw = -rw; rx = -rx; ry = -ry; rz = -rz; }
+                            // 注意：该值从屏幕正面看逆时针（向左打）为正；
+                            // 页面端 __pwNatSteer 会取反为「右正左负」再显示/下发
+                            steerDeg = (float) Math.toDegrees(2.0 * Math.atan2(rz, rw));
+                            tiltDeg = (float) Math.toDegrees(2.0 * Math.atan2(ry, rw));
+                        }
+                        w.evaluateJavascript(String.format(Locale.US,
+                                "window.__pwNatSteer&&window.__pwNatSteer(%.2f,%.2f)",
+                                steerDeg, tiltDeg), null);
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                @Override
+                public void onAccuracyChanged(Sensor sensor, int accuracy) {
+                }
+            };
+        }
+        sensorRegistered = sensorMgr.registerListener(sensorListener, rotationSensor, SensorManager.SENSOR_DELAY_GAME);
+        Log.i(TAG, "native steering sensor registered=" + sensorRegistered);
+    }
+
+    private void stopNativeSensor() {
+        if (sensorMgr != null && sensorListener != null && sensorRegistered) {
+            try {
+                sensorMgr.unregisterListener(sensorListener);
+            } catch (Exception ignored) {
+            }
+        }
+        sensorRegistered = false;
+    }
+
+    /** 回正校准：把当前姿态设为 0°，之后相对它计算转角。 */
+    private void calibrateNativeSensor() {
+        synchronized (qLock) {
+            if (haveLast) {
+                System.arraycopy(lastQ, 0, qCal, 0, 4);
+                haveCal = true;
+            } else {
+                haveCal = false; // 还没有数据：下一帧到达时以当时姿态为基准
+            }
+        }
+    }
+
+    /* ---------------- JS 桥 ---------------- */
+
+    private class Bridge {
+        @JavascriptInterface
+        public void discover() {
+            runOnUiThread(() -> runDiscovery(list -> dispatchDiscovered(list)));
+        }
+
+        @JavascriptInterface
+        public void startSensor() {
+            runOnUiThread(() -> {
+                sensorWanted = true;
+                startNativeSensor();
+            });
+        }
+
+        @JavascriptInterface
+        public void calibrate() {
+            calibrateNativeSensor();
+        }
+
+        @JavascriptInterface
+        public void connect(final String addr, final String code) {
+            final String rawAddr = addr == null ? "" : addr.trim();
+            final String c = code == null ? "" : code.trim().toUpperCase();
+            runOnUiThread(() -> {
+                String[] hp = parseAddr(rawAddr);
+                String host = hp[0];
+                int port = -1;
+                try {
+                    port = Integer.parseInt(hp[1]);
+                } catch (NumberFormatException ignored) {
+                }
+                String err = null;
+                if (host.isEmpty() || !host.matches("[A-Za-z0-9._\\-]+")) {
+                    err = "请填写电脑地址，例如 192.168.1.10:8443";
+                } else if (port <= 0 || port > 65535) {
+                    err = "端口号不正确";
+                } else if (!c.matches("[A-Z0-9]{4,12}")) {
+                    err = "配对码是 4~12 位字母或数字";
+                }
+                if (err != null) {
+                    jsError(err);
+                    return;
+                }
+                prefs.edit().putString("ip", host).putInt("port", port).putString("code", c).apply();
+                autoRetried = false;
+                onSetup = false;
+                web.loadUrl("https://" + host + ":" + port + "/?p=" + c);
+            });
+        }
+
+        @JavascriptInterface
+        public boolean tutorialSeen() {
+            return prefs.getBoolean("tutorial_seen", false);
+        }
+
+        @JavascriptInterface
+        public void markTutorialSeen() {
+            prefs.edit().putBoolean("tutorial_seen", true).apply();
+        }
+
+        @JavascriptInterface
+        public void reset() {
+            runOnUiThread(() -> {
+                prefs.edit().remove("code").remove("ip").apply();
+                loadSetup();
+            });
+        }
+
+        @JavascriptInterface
+        public void toast(final String msg) {
+            runOnUiThread(() -> {
+                if (msg != null) Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+            });
+        }
+    }
+
+    private void dispatchDiscovered(List<JSONObject> list) {
+        JSONArray arr = new JSONArray();
+        for (JSONObject o : list) arr.put(o);
+        final String js = "window.onPwDiscovered&&window.onPwDiscovered(" + arr.toString() + ")";
+        runOnUiThread(() -> web.evaluateJavascript(js, null));
+    }
+
+    private void jsError(String msg) {
+        final String js = "window.onPwError&&window.onPwError(" + JSONObject.quote(msg) + ")";
+        web.evaluateJavascript(js, null);
+    }
+
+    /* ---------------- 全屏与生命周期 ---------------- */
+
+    @SuppressWarnings("deprecation")
+    private void applyFullscreen() {
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null) {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            View d = w.getDecorView();
+            d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyFullscreen();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
+        if (sensorWanted) startNativeSensor();
+        applyFullscreen();
+    }
+
+    @Override
+    protected void onPause() {
+        stopNativeSensor();
+        if (web != null) web.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        sensorWanted = false;
+        stopNativeSensor();
+        if (web != null) {
+            try {
+                web.loadUrl("about:blank");
+                web.destroy();
+            } catch (Exception ignored) {
+            }
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // 驾驶中误触返回不让连接断开：直接退到后台；配对页按返回则退出
+        if (onSetup) {
+            super.onBackPressed();
+        } else {
+            moveTaskToBack(true);
+        }
+    }
+}

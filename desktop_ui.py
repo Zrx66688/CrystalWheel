@@ -1,0 +1,821 @@
+# -*- coding: utf-8 -*-
+"""Phonewheel 掌舵 · 电脑端原生窗口（PySide6）
+
+不再依赖浏览器：一个独立的深色桌面窗口，展示配对二维码 / 配对码 / 手机连接状态 /
+实时手柄输出（转向、油门、刹车、按键）与欧卡2 绑定说明，可最小化到系统托盘。
+服务端仍运行在同一进程的后台线程（见 server.py）。
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import threading
+import time
+import traceback
+import webbrowser
+
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPixmap)
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+                               QSystemTrayIcon, QVBoxLayout, QWidget)
+
+APP_TITLE = "Phonewheel 掌舵 · 电脑端"
+
+TUTORIAL_HTML = """
+<div style="line-height:170%">
+<b style="color:#ffa1d6;font-size:14px">快速上手</b><br>
+1. 先在电脑上启动 <b>Phonewheel</b>，再打开<b>欧卡2</b>（虚拟 Xbox 360 手柄需在游戏启动前就位）。<br>
+2. 手机与电脑连同一个 Wi-Fi：安装 <b>Phonewheel.apk</b> 打开会自动搜到本电脑，输入配对码即可（只需配对一次，以后自动连接、全屏横屏驾驶）；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」）。<br>
+3. 手柄会自动切换为 Phonewheel 虚拟手柄，直接进游戏即可，退出本程序自动还原存档。<br>
+4. 若某项功能没反应：在欧卡2「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。<br><br>
+
+<b style="color:#ffa1d6;font-size:14px">界面操作</b><br>
+· <b>转向</b>：左下角方向盘，手指按住绕圈转动，屏幕盘与欧卡2 方向盘 1:1 同角度（默认总角度 1080°），松手回正。<br>
+· <b>刹车 / 油门</b>：右下两列踏板，按住位置即开度，向上滑线性到 100%，松手归零。<br>
+· <b>换挡</b>：油门上方滑块，上 D / 中 N / 下 R（右 Shift 升档 / 右 Ctrl 降档）；打开软件默认 N 空挡，并与游戏内实际挡位自动同步。<br>
+· <b>定速巡航</b>：挡位左侧 － / ＋（Page Down / Page Up，长按连发）。<br>
+· <b>视野</b>：刹车与油门上方的触控板，按住往哪拖视线就往哪转（右摇杆绝对视角），松手按设定速度平滑回正。<br>
+· <b>仪表盘与按键状态同步</b>：中央显示时速、转速、定速巡航、限速、油量续航；超过限速时时速表半圆周围亮起红色呼吸光晕；双闪、左右转向灯、手刹、爆闪灯、ACC 巡航、大灯与雨刷随游戏内实际状态高亮（大灯区分 关/示宽/近光/远光，雨刷区分 关/间歇/慢/中/快，不同档位显示不同角标与高亮）；欧卡2 不提供车道保持数据。<br>
+· <b>转向灯</b>：方向盘左侧「左转灯」LB / 右侧「右转灯」RB。<br>
+· <b>方向盘上方快捷键</b>：与右侧「视野」对称的位置固定四个常用键：大灯 L、车道保持 Num0、喇叭 H（按住）、视角 9。<br>
+· <b>中央按键</b>：固定两行，依次为双闪、雨刷、手刹、短亮远光、爆闪灯、ACC 巡航，以及自定义按键；默认最后两格空位可自定义名字与按键。<br>
+· <b>按键顺序</b>：手机端「设置 → 功能按键 → 调整按键顺序」，中央网格的空位、功能键和自定义按键都能随意前后移动，也可一键恢复默认顺序；小屏设备会自动收起次要按键，配置不丢失。<br><br>
+
+<b style="color:#ffa1d6;font-size:14px">映射表（默认键位）</b><br>
+转向 = 左摇杆 X　油门 = RT　刹车 = LT　转向灯 = LB / RB　视野 = 右摇杆<br>
+双闪 = F　雨刷 = P　喇叭 = H　手刹 = 空格　视角 = 9　大灯 = L　闪远光 = J　爆闪灯 = O　车道保持 = Num0　ACC = C<br>
+换挡 = 右 Shift 升档 / 右 Ctrl 降档　定速巡航 = Page Up / Page Down<br>
+以上功能都可在手机端「设置 → 功能按键」改成你游戏里的实际按键；中央两个空位可自定义名字与按键，中央网格每个按键（含自定义按键）的顺序都能在「调整按键顺序」里自由排列；方向盘上方四个快捷键位置固定。<br><br>
+
+<b style="color:#ffa1d6;font-size:14px">设置项说明</b><br>
+· 方向盘总角度：左右打满的总度数，按欧卡2 转向设置调整。<br>
+· 转向死区 / 转向曲线：死区越小越跟手；曲线 1.00 为线性。<br>
+· 踏板曲线：1.00 为线性。<br>
+· 视野灵敏度：越大拖一点转得越多。<br>
+· 松手回正速度：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。<br>
+· 方向反转：进游戏发现左右或上下相反时勾选。<br><br>
+
+<b style="color:#ffa1d6;font-size:14px">注意事项</b><br>
+· 双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 灯光 / 车道保持 / ACC / 换挡 / 定速巡航走欧卡2 键盘快捷键，游戏窗口需保持焦点；键位不同可在手机端设置 → 功能按键里修改。<br>
+· 车辆仪表数据来自随附的 <b>scs-telemetry.dll</b>，程序会自动安装到游戏 bin/win_x64/plugins/，首次需重启一次欧卡2。<br>
+· 视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；键盘兼容模式下视野不可用。
+</div>
+"""
+
+# 欧卡2 面板按键 → (中文名, 触发方式提示)
+# 左/右转向灯走虚拟手柄 LB / RB；其余走欧卡2 默认键盘快捷键（需游戏窗口保持焦点）
+ACTION_PILLS = [
+    ("lb", "左转灯", "LB"),
+    ("rb", "右转灯", "RB"),
+    ("hazard", "双闪", "F"),
+    ("wipers", "雨刷", "P"),
+    ("horn", "喇叭", "H"),
+    ("parking", "手刹", "Space"),
+    ("camera", "视角", "9"),
+]
+
+QSS = """
+*{font-family:"Microsoft YaHei UI","Microsoft YaHei","Segoe UI",sans-serif;color:#f8eef4}
+QMainWindow,QWidget#root{background:#0a0709}
+QFrame#card{background:#140c11;border:1px solid #3a2232;border-radius:16px}
+QLabel#brand{color:#f8eef4}
+QLabel#cardTitle{font-size:14px;font-weight:700;letter-spacing:1px;color:#f8eef4}
+QLabel#dim{color:#a58c98;font-size:12px}
+QLabel#tiny{color:#8a7580;font-size:11px}
+QLabel#badge{border-radius:14px;padding:6px 14px;font-size:12px;font-weight:600;background:#140d12;border:1px solid #3a2232;color:#ae97a2}
+QLabel#badge[state="on"]{background:rgba(255,161,214,.12);border:1px solid rgba(255,161,214,.55);color:#ffa1d6}
+QLabel#urlBox{background:#0f090c;border:1px solid #33202a;border-radius:10px;padding:7px 10px;color:#ffb8d9;font-family:Consolas,"Cascadia Mono","Microsoft YaHei UI",monospace;font-size:11.5px}
+QLabel#pairCode{color:#ffa1d6;font-family:Consolas,"Cascadia Mono",monospace;font-size:31px;font-weight:800;letter-spacing:7px}
+QPushButton{background:#1c1219;border:1px solid #452a39;border-radius:9px;padding:6px 14px;font-size:12px;color:#dccbd4}
+QPushButton:hover{background:#24161e;border-color:#ffa1d6;color:#f8eef4}
+QPushButton:pressed{background:#1a1016}
+QPushButton#quitBtn{background:transparent;border:1px solid #4a2f3e;color:#bfa9b4}
+QPushButton#quitBtn:hover{border-color:#ff6f7d;color:#ff9aa6;background:rgba(255,111,125,.08)}
+QPushButton#copyIconBtn{background:#181016;border:1px solid #452a39;border-radius:9px;padding:0}
+QPushButton#copyIconBtn:hover{background:#2a1822;border-color:#ffa1d6}
+QPushButton#copyIconBtn:pressed{background:#1a1016}
+QLabel#pill{background:#120b0f;border:1px solid #3a2232;border-radius:9px;padding:7px 10px;color:#ae97a2;font-size:12px;font-weight:600}
+QLabel#pill[on="true"]{background:rgba(255,161,214,.16);border:1px solid rgba(255,161,214,.65);color:#ffa1d6}
+QLabel#val{font-family:Consolas,"Cascadia Mono","Microsoft YaHei UI",monospace;font-size:13px;font-weight:700;color:#f5e8ef}
+QLabel#guide{color:#bfa9b4;font-size:12px;line-height:158%}
+QLabel#ets2Badge{font-size:11px;font-weight:700;padding:3px 9px;border-radius:10px;border:1px solid #3d2432;color:#ae97a2;background:rgba(14,9,12,.6)}
+QLabel#ets2Badge[state="on"]{color:#ffa1d6;border-color:rgba(255,161,214,.45);background:rgba(255,161,214,.10)}
+QLabel#ets2Badge[state="warn"]{color:#ffb454;border-color:rgba(255,180,84,.45);background:rgba(255,180,84,.08)}
+QFrame#bcBanner{background:rgba(255,180,84,.07);border:1px solid rgba(255,180,84,.45);border-radius:12px}
+QLabel#bcText{color:#ffcf9a;font-size:12px;line-height:150%}
+QToolTip{background:#1a1117;color:#f8eef4;border:1px solid #4a2f3e;padding:4px 6px}
+"""
+
+
+def _app_icon() -> QIcon:
+    cands = []
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        cands.append(os.path.join(base, "Phonewheel.ico"))
+        cands.append(os.path.join(base, "PocketWheel.ico"))
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands += [os.path.join(here, "Phonewheel.ico"), os.path.join(here, "PocketWheel.ico"),
+              os.path.join(here, "app.ico")]
+    for p in cands:
+        if os.path.isfile(p):
+            ic = QIcon(p)
+            if not ic.isNull():
+                return ic
+    # 兜底：现画一个图标（深色圆角底 + 浅粉三辐方向盘 + 12 点标记）
+    pm = QPixmap(128, 128)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    bg = QLinearGradient(0, 4, 0, 124)
+    bg.setColorAt(0.0, QColor("#26151f"))
+    bg.setColorAt(1.0, QColor("#0b0609"))
+    p.setPen(QPen(QColor("#5a3449"), 1.8))
+    p.setBrush(QBrush(bg))
+    p.drawRoundedRect(QRectF(4, 4, 120, 120), 28, 28)
+    grad = QLinearGradient(20, 12, 108, 116)
+    grad.setColorAt(0.0, QColor("#ffe4f3"))
+    grad.setColorAt(0.42, QColor("#ffa1d6"))
+    grad.setColorAt(1.0, QColor("#d96fae"))
+    pen = QPen(QBrush(grad), 11)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QRectF(26, 26, 76, 76))
+    p.setPen(QPen(QBrush(grad), 10, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(64, 64, 30, 64)
+    p.drawLine(64, 64, 98, 64)
+    p.drawLine(64, 64, 64, 98)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor("#fff4fb"))
+    p.drawRoundedRect(QRectF(58.6, 20, 10.8, 12), 5.4, 5.4)
+    p.setBrush(QBrush(grad))
+    p.drawEllipse(QRectF(49.5, 49.5, 29, 29))
+    p.setBrush(QColor("#170b12"))
+    p.drawEllipse(QRectF(56.4, 56.4, 15.2, 15.2))
+    p.setBrush(QColor("#ffc4e4"))
+    p.drawEllipse(QRectF(61.3, 61.3, 5.4, 5.4))
+    p.end()
+    return QIcon(pm)
+
+
+def _glyph_icon(kind: str) -> QIcon:
+    """小图标：copy = 两张叠放的纸（复制）；check = 对勾（已复制）。"""
+    pm = QPixmap(36, 36)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    col = QColor("#ffa1d6") if kind == "check" else QColor("#d0b8c4")
+    pen = QPen(col, 2.4)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    if kind == "check":
+        p.drawLine(8, 19, 15, 26)
+        p.drawLine(15, 26, 28, 11)
+    else:
+        # 后一张（露出上边和右边）
+        p.drawRoundedRect(13, 7, 15, 19, 3, 3)
+        # 前一张（用按钮底色盖住重叠部分）
+        p.setBrush(QColor("#181016"))
+        p.drawRoundedRect(8, 12, 15, 19, 3, 3)
+    p.end()
+    pm.setDevicePixelRatio(2.0)
+    return QIcon(pm)
+
+
+class MeterBar(QWidget):
+    """转向（中心零点）或踏板（左侧起填充）进度条。"""
+
+    def __init__(self, kind: str = "steer", color: str = "#ffa1d6") -> None:
+        super().__init__()
+        self.kind = kind
+        self.color = QColor(color)
+        self.value = 0.0
+        self.setFixedHeight(16)
+        self.setMinimumWidth(180)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_value(self, v: float) -> None:
+        v = max(-1.0, min(1.0, float(v)))
+        if abs(v - self.value) > 0.0008:
+            self.value = v
+            self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 2.5, -0.5, -2.5)
+        path = QPainterPath()
+        path.addRoundedRect(r, 6, 6)
+        p.fillPath(path, QColor("#10090d"))
+        p.setPen(QPen(QColor("#2e1b25"), 1))
+        p.drawPath(path)
+        p.setClipPath(path)
+
+        if self.kind == "steer":
+            cx = r.center().x()
+            v = self.value
+            w = (r.width() / 2.0) * abs(v)
+            if w > 0.6:
+                rr = QRectF(cx if v >= 0 else cx - w, r.top(), w, r.height())
+                col = QColor("#ffa1d6") if v >= 0 else QColor("#c3b1ff")
+                p.fillRect(rr, col)
+            p.setPen(QPen(QColor(255, 255, 255, 70), 1))
+            p.drawLine(int(cx), int(r.top()), int(cx), int(r.bottom()))
+        else:
+            v = max(0.0, self.value)
+            w = r.width() * v
+            if w > 0.6:
+                rr = QRectF(r.left(), r.top(), w, r.height())
+                g = QLinearGradient(rr.topLeft(), rr.topRight())
+                g.setColorAt(0.0, self.color.darker(160))
+                g.setColorAt(1.0, self.color)
+                p.fillRect(rr, QBrush(g))
+            p.setPen(QPen(QColor(255, 255, 255, 45), 1))
+            p.drawLine(int(r.center().x()), int(r.top()), int(r.center().x()), int(r.bottom()))
+        p.end()
+
+
+def _card() -> tuple[QFrame, QVBoxLayout]:
+    f = QFrame()
+    f.setObjectName("card")
+    lay = QVBoxLayout(f)
+    lay.setContentsMargins(20, 18, 20, 18)
+    lay.setSpacing(10)
+    return f, lay
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, hub, srv, stop_cb) -> None:
+        super().__init__()
+        self.hub = hub
+        self.srv = srv
+        self._stop_cb = stop_cb
+        self._quitting = False
+        self._qr_url = ""
+        self._pill_state: dict[str, bool] = {}
+        self._badge_state = ""
+        self._notice = ""
+        self._bc_resolved: bool | None = None
+        self.tray: QSystemTrayIcon | None = None
+
+        self.setWindowTitle(APP_TITLE)
+        scr = QApplication.primaryScreen().availableGeometry()
+        w = min(1060, max(980, scr.width() - 48))
+        h = min(720, max(670, scr.height() - 48))
+        self.resize(w, h)
+        self.setMinimumSize(980, 670)
+        self.setWindowIcon(_app_icon())
+        self.setStyleSheet(QSS)
+
+        root = QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(22, 16, 22, 20)
+        outer.setSpacing(14)
+
+        outer.addLayout(self._build_header())
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        body.addWidget(self._build_left_card(), 0)
+        right = QVBoxLayout()
+        right.setSpacing(16)
+        right.addWidget(self._build_telemetry_card(), 3)
+        right.addWidget(self._build_guide_card(), 0)
+        body.addLayout(right, 1)
+        outer.addLayout(body, 1)
+
+        self._build_tray()
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._refresh)
+        self._timer.start(40)
+        self._refresh()
+
+    # ---------------- 顶部 ----------------
+    def _build_header(self) -> QHBoxLayout:
+        bar = QHBoxLayout()
+        bar.setSpacing(10)
+        ic = QLabel()
+        ic.setPixmap(_app_icon().pixmap(26, 26))
+        ic.setFixedSize(26, 26)
+        ic.setScaledContents(True)
+        bar.addWidget(ic)
+        brand = QLabel(
+            '<span style="font-size:21px;font-weight:800;letter-spacing:2px;color:#f8eef4">'
+            'PHONE<b style="color:#ffa1d6">WHEEL</b></span>'
+            '<span style="font-size:13px;color:#a58c98;letter-spacing:3px">　掌 舵 · 电脑端</span>')
+        brand.setObjectName("brand")
+        brand.setTextFormat(Qt.TextFormat.RichText)
+        bar.addWidget(brand)
+        bar.addStretch(1)
+
+        self.badge = QLabel("● 等待手机连接")
+        self.badge.setObjectName("badge")
+        bar.addWidget(self.badge)
+
+        btn_quit = QPushButton("退出程序")
+        btn_quit.setObjectName("quitBtn")
+        btn_quit.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_quit.clicked.connect(self._do_quit)
+        bar.addWidget(btn_quit)
+        return bar
+
+    # ---------------- 左：配对 ----------------
+    def _build_left_card(self) -> QFrame:
+        card, lay = _card()
+        card.setFixedWidth(338)
+
+        title = QLabel("手机连接")
+        title.setObjectName("cardTitle")
+        lay.addWidget(title)
+
+        self.qr = QLabel()
+        self.qr.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.qr.setFixedSize(212, 212)
+        self.qr.setStyleSheet("background:#ffffff;border-radius:16px;padding:8px;")
+        wrap = QHBoxLayout()
+        wrap.addStretch(1)
+        wrap.addWidget(self.qr)
+        wrap.addStretch(1)
+        lay.addLayout(wrap)
+
+        self.lbl_url = QLabel("-")
+        self.lbl_url.setObjectName("urlBox")
+        self.lbl_url.setWordWrap(True)
+        self.lbl_url.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_url.setFixedHeight(48)
+        lay.addWidget(self.lbl_url)
+
+        row_copy = QHBoxLayout()
+        row_copy.setSpacing(8)
+        self.btn_copy = QPushButton("复制手机地址")
+        self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_copy.clicked.connect(self._copy_url)
+        row_copy.addWidget(self.btn_copy)
+        row_copy.addStretch(1)
+        lay.addLayout(row_copy)
+
+        # 配对码
+        pairBox = QFrame()
+        pairBox.setStyleSheet("QFrame{background:#0f090c;border:1px solid #33202a;border-radius:12px}")
+        pb = QVBoxLayout(pairBox)
+        pb.setContentsMargins(14, 10, 14, 12)
+        pb.setSpacing(2)
+        cap = QLabel("配 对 码")
+        cap.setObjectName("tiny")
+        pb.addWidget(cap)
+        self.lbl_pair = QLabel("------")
+        self.lbl_pair.setObjectName("pairCode")
+        self.lbl_pair.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        pair_row = QHBoxLayout()
+        pair_row.setSpacing(8)
+        pair_row.addWidget(self.lbl_pair)
+        pair_row.addStretch(1)
+        self.lbl_copy_tip = QLabel("")
+        self.lbl_copy_tip.setStyleSheet("color:#ffa1d6;font-size:11px")
+        pair_row.addWidget(self.lbl_copy_tip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.btn_copy_pair = QPushButton()
+        self.btn_copy_pair.setObjectName("copyIconBtn")
+        self.btn_copy_pair.setFixedSize(36, 36)
+        self.btn_copy_pair.setIconSize(QSize(18, 18))
+        self.btn_copy_pair.setIcon(_glyph_icon("copy"))
+        self.btn_copy_pair.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_copy_pair.setToolTip("复制配对码")
+        self.btn_copy_pair.setAccessibleName("复制配对码")
+        self.btn_copy_pair.clicked.connect(self._copy_pair)
+        pair_row.addWidget(self.btn_copy_pair, 0, Qt.AlignmentFlag.AlignVCenter)
+        pb.addLayout(pair_row)
+        lay.addWidget(pairBox)
+        lay.addStretch(1)
+        return card
+
+    # ---------------- 右：遥测 ----------------
+    def _build_telemetry_card(self) -> QFrame:
+        card, lay = _card()
+        head = QHBoxLayout()
+        title = QLabel("实时手柄输出")
+        title.setObjectName("cardTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        self.lbl_phone = QLabel("手机：未连接")
+        self.lbl_phone.setObjectName("dim")
+        head.addWidget(self.lbl_phone)
+        lay.addLayout(head)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(12)
+        self.bar_steer = MeterBar("steer")
+        self.bar_thr = MeterBar("pedal", "#ffa1d6")
+        self.bar_brk = MeterBar("pedal", "#ff6f7d")
+        rows = [
+            ("转向", self.bar_steer, "lbl_lx"),
+            ("油门", self.bar_thr, "lbl_thr"),
+            ("刹车", self.bar_brk, "lbl_brk"),
+        ]
+        self._val_labels: dict[str, QLabel] = {}
+        for i, (name, bar, attr) in enumerate(rows):
+            lab = QLabel(name)
+            lab.setFixedWidth(34)
+            lab.setStyleSheet("color:#bfa9b4;font-size:12.5px;font-weight:600")
+            grid.addWidget(lab, i, 0)
+            grid.addWidget(bar, i, 1)
+            val = QLabel("0%")
+            val.setObjectName("val")
+            val.setFixedWidth(108)
+            val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(val, i, 2)
+            self._val_labels[attr] = val
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+
+        # 按键
+        self.lbl_btn_head = QLabel("欧卡面板按键　（按下时高亮）")
+        self.lbl_btn_head.setObjectName("tiny")
+        lay.addSpacing(4)
+        lay.addWidget(self.lbl_btn_head)
+        row = QHBoxLayout()
+        row.setSpacing(7)
+        self._pills: dict[str, QLabel] = {}
+        for key, name, hint in ACTION_PILLS:
+            pill = QLabel(f'{name} <span style="color:#8a7580;font-size:10px">{hint}</span>')
+            pill.setObjectName("pill")
+            pill.setTextFormat(Qt.TextFormat.RichText)
+            pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            pill.setToolTip(f"{name}（快捷键 {hint}，游戏窗口需保持焦点）" if key not in ("lb", "rb") else f"{name}（手柄 {hint}）")
+            self._pills[key] = pill
+            self._pill_state[key] = False
+            row.addWidget(pill)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addStretch(1)
+        return card
+
+    # ---------------- 右：欧卡2 状态 + 教程 ----------------
+    def _build_guide_card(self) -> QFrame:
+        card, lay = _card()
+        head = QHBoxLayout()
+        title = QLabel("欧卡2 状态")
+        title.setObjectName("cardTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        self._ets2_state = ""
+        self.lbl_ets2 = QLabel("● 准备自动切换手柄")
+        self.lbl_ets2.setObjectName("ets2Badge")
+        head.addWidget(self.lbl_ets2, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addLayout(head)
+
+        # BeyondCab 冲突防护提示（仅旧版 BeyondCab 触发兼容模式时显示）
+        self.banner = QFrame()
+        self.banner.setObjectName("bcBanner")
+        bl = QVBoxLayout(self.banner)
+        bl.setContentsMargins(12, 10, 12, 10)
+        bl.setSpacing(8)
+        self.lbl_banner = QLabel("")
+        self.lbl_banner.setObjectName("bcText")
+        self.lbl_banner.setWordWrap(True)
+        bl.addWidget(self.lbl_banner)
+        brow = QHBoxLayout()
+        self.btn_bc_update = QPushButton("打开 BeyondCab 升级页")
+        self.btn_bc_update.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_bc_update.clicked.connect(self._open_beyondcab)
+        brow.addWidget(self.btn_bc_update)
+        brow.addStretch(1)
+        bl.addLayout(brow)
+        self.banner.hide()
+        lay.addWidget(self.banner)
+
+        row = QHBoxLayout()
+        btn_tut = QPushButton("使用教程")
+        btn_tut.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_tut.clicked.connect(self._show_tutorial)
+        row.addWidget(btn_tut)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addStretch(1)
+        return card
+
+    def _show_tutorial(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Phonewheel 使用教程")
+        dlg.setStyleSheet(
+            "QDialog{background:#0a0709}"
+            "QScrollArea{background:transparent;border:none}"
+            "QScrollArea>QWidget>QWidget{background:transparent}"
+            "QLabel#guide{color:#cfbcc6;font-size:12.5px}")
+        dlg.resize(600, 560)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lab = QLabel(TUTORIAL_HTML)
+        lab.setObjectName("guide")
+        lab.setTextFormat(Qt.TextFormat.RichText)
+        lab.setWordWrap(True)
+        lab.setAlignment(Qt.AlignmentFlag.AlignTop)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setWidget(lab)
+        lay.addWidget(sc, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        btn_close = QPushButton("关闭")
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close.clicked.connect(dlg.accept)
+        row.addWidget(btn_close)
+        lay.addLayout(row)
+        dlg.exec()
+
+    # ---------------- 托盘 ----------------
+    def _build_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.tray = QSystemTrayIcon(_app_icon(), self)
+        self.tray.setToolTip(APP_TITLE)
+        menu = QMenu()
+        menu.setStyleSheet("QMenu{background:#140c11;color:#f8eef4;border:1px solid #3a2232;padding:6px}"
+                           "QMenu::item{padding:6px 22px;border-radius:6px}"
+                           "QMenu::item:selected{background:#38212f}")
+        act_show = menu.addAction("显示主窗口")
+        act_show.triggered.connect(self._show_normal)
+        menu.addSeparator()
+        act_quit = menu.addAction("退出程序")
+        act_quit.triggered.connect(self._do_quit)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.show()
+
+    def _tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self._show_normal()
+
+    def _show_normal(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    # ---------------- 逻辑 ----------------
+    def _copy_pair(self) -> None:
+        code = str(getattr(self.hub, "pair", "") or "").strip()
+        if not code:
+            return
+        QApplication.clipboard().setText(code)
+        btn = self.btn_copy_pair
+        btn.setIcon(_glyph_icon("check"))
+        btn.setToolTip("已复制配对码")
+        self.lbl_copy_tip.setText("已复制")
+
+        def _restore() -> None:
+            try:
+                btn.setIcon(_glyph_icon("copy"))
+                btn.setToolTip("复制配对码")
+                self.lbl_copy_tip.setText("")
+            except RuntimeError:
+                pass
+        QTimer.singleShot(1200, _restore)
+
+    def _open_beyondcab(self) -> None:
+        try:
+            webbrowser.open("https://github.com/Ku3rb1s/BeyondCab/releases/latest")
+        except Exception:
+            pass
+
+    def _copy_url(self) -> None:
+        url = self.hub.url if getattr(self.hub, "https_port", 0) else ""
+        if not url:
+            return
+        QApplication.clipboard().setText(url)
+        self.btn_copy.setText("已复制 ✓")
+        QTimer.singleShot(1200, lambda: self.btn_copy.setText("复制手机地址"))
+
+    def _set_badge(self, state: str, text: str) -> None:
+        if state == self._badge_state and self.badge.text() == text:
+            return
+        self._badge_state = state
+        self.badge.setText(text)
+        self.badge.setProperty("state", state)
+        self.badge.style().unpolish(self.badge)
+        self.badge.style().polish(self.badge)
+
+    def _set_pill(self, key: str, on: bool) -> None:
+        if self._pill_state.get(key) == on:
+            return
+        self._pill_state[key] = on
+        pill = self._pills[key]
+        pill.setProperty("on", "true" if on else "false")
+        pill.style().unpolish(pill)
+        pill.style().polish(pill)
+
+    def _refresh(self) -> None:
+        hub = self.hub
+        # 二维码 / 地址（等服务器确定端口与局域网 IP 后再生成）
+        if hub.https_port and hub.ip and hub.ip != "127.0.0.1":
+            url = hub.url
+            if url != self._qr_url:
+                self._qr_url = url
+                self.lbl_url.setText(url)
+                try:
+                    data = self.srv.qr_png(url)
+                    pm = QPixmap()
+                    pm.loadFromData(data, "PNG")
+                    if not pm.isNull():
+                        self.qr.setPixmap(pm.scaled(196, 196, Qt.AspectRatioMode.KeepAspectRatio,
+                                                    Qt.TransformationMode.SmoothTransformation))
+                except Exception as exc:
+                    self.srv.log("二维码生成失败: %r" % (exc,))
+            if self.lbl_pair.text() != hub.pair:
+                self.lbl_pair.setText(hub.pair)
+
+        msg = getattr(hub, "ets2_msg", "") or ""
+        if msg:
+            if "已自动切换" in msg:
+                short, state = "● 手柄已自动切换", "on"
+            elif "兼容模式" in msg:
+                short, state = "● 兼容模式 · 键盘驾驶", "warn"
+            elif "重启游戏" in msg:
+                short, state = "● 重启游戏后生效", "warn"
+            elif "重启本程序" in msg:
+                short, state = "● 重启本程序后恢复", "warn"
+            elif "未找到" in msg:
+                short, state = "● 等待游戏存档", "warn"
+            else:
+                short, state = "● 请手动选择手柄", "warn"
+            if short != self.lbl_ets2.text() or state != self._ets2_state:
+                self._ets2_state = state
+                self.lbl_ets2.setText(short)
+                self.lbl_ets2.setToolTip(msg)
+                self.lbl_ets2.setProperty("state", state)
+                self.lbl_ets2.style().unpolish(self.lbl_ets2)
+                self.lbl_ets2.style().polish(self.lbl_ets2)
+
+        notice = getattr(hub, "notice", "") or ""
+        if notice:
+            resolved = bool(getattr(hub, "beyondcab_resolved", False))
+            if notice != self._notice:
+                self._notice = notice
+                self.lbl_banner.setText(notice)
+            if resolved != self._bc_resolved:
+                self._bc_resolved = resolved
+                self.btn_bc_update.setVisible(not resolved)
+            if not self.banner.isVisible():
+                self.banner.show()
+        elif self.banner.isVisible():
+            self.banner.hide()
+
+        conn = bool(hub.connected)
+        if conn:
+            self._set_badge("on", "● 手机已连接" + (f" · {hub.phone_addr}" if hub.phone_addr else ""))
+            self.lbl_phone.setText("手机：" + (hub.phone_addr or "已连接"))
+            self.lbl_phone.setStyleSheet("color:#ffa1d6;font-size:12px")
+        else:
+            self._set_badge("off", "● 等待手机连接")
+            self.lbl_phone.setText("手机：未连接")
+            self.lbl_phone.setStyleSheet("color:#a58c98;font-size:12px")
+
+        pad = hub.pad
+        lx = float(getattr(pad, "lx", 0.0) or 0.0)
+        thr = float(getattr(pad, "thr", 0.0) or 0.0)
+        brk = float(getattr(pad, "brk", 0.0) or 0.0)
+        self.bar_steer.set_value(lx)
+        self.bar_thr.set_value(thr)
+        self.bar_brk.set_value(brk)
+        self._val_labels["lbl_lx"].setText(f"{lx * 100:+.0f}%")
+        self._val_labels["lbl_thr"].setText(f"{thr * 100:.0f}%")
+        self._val_labels["lbl_brk"].setText(f"{brk * 100:.0f}%")
+
+        try:
+            pressed = set(pad.pressed)
+        except Exception:
+            pressed = set()
+        try:
+            keys_down = set(getattr(pad, "keys", ()) or ())
+        except Exception:
+            keys_down = set()
+        active = pressed | keys_down
+        for key, _, _ in ACTION_PILLS:
+            self._set_pill(key, key in active)
+        gear = str(getattr(hub, "gear", "N") or "N")
+        head_txt = f"欧卡面板按键　（按下时高亮）　· 当前挡位 {gear}"
+        if self.lbl_btn_head.text() != head_txt:
+            self.lbl_btn_head.setText(head_txt)
+
+    # ---------------- 退出 ----------------
+    def _do_quit(self) -> None:
+        if self._quitting:
+            return
+        self._quitting = True
+        try:
+            self._timer.stop()
+        except Exception:
+            pass
+        try:
+            self._stop_cb()
+        except Exception:
+            pass
+        if self.tray is not None:
+            self.tray.hide()
+        QApplication.quit()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if self._quitting or self.tray is None:
+            self._do_quit()
+            event.accept()
+            return
+        # 点 X 静默最小化到托盘：不弹气泡通知，双击托盘图标可重新打开窗口
+        event.ignore()
+        self.hide()
+
+
+def run(args, srv) -> int:
+    """启动原生窗口 + 后台 asyncio 服务线程。args 为 server.py 的命令行参数。"""
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName("Phonewheel")
+    app.setStyle("Fusion")
+    app.setFont(QFont("Microsoft YaHei UI", 10))
+
+    srv.UI_MODE = True
+    hub = srv.Hub()
+    if os.environ.get("PW_UI_DEMO"):
+        # 仅用于离线截图自检
+        hub.ip = "192.168.1.10"
+        hub.pair = "AF5C24"
+        hub.https_port = 8443
+        hub.connected = True
+        hub.last_seen = time.monotonic() + 60
+        hub.phone_addr = "192.168.1.20"
+        hub.pad.lx = 0.38
+        hub.pad.thr = 0.74
+        hub.pad.brk = 0.0
+        hub.pad.pressed = {"lb"}
+        hub.pad.keys = {"horn"}
+        hub.gear = "D"
+
+    holder = {"loop": None, "done": False, "error": None}
+
+    def server_thread() -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        holder["loop"] = loop
+        try:
+            code = loop.run_until_complete(srv.run_async(args, hub))
+            if code not in (0, None) and not holder["error"]:
+                holder["error"] = srv.FATAL_MSG or "服务启动失败"
+        except SystemExit:
+            holder["error"] = srv.FATAL_MSG or "服务启动失败"
+        except Exception as exc:  # noqa: BLE001
+            holder["error"] = "服务异常：" + str(exc)
+            srv.log("server thread error: " + traceback.format_exc())
+        finally:
+            try:
+                loop.close()
+            except Exception:
+                pass
+            holder["done"] = True
+
+    def stop_server() -> None:
+        loop = holder.get("loop")
+        ev = getattr(hub, "stop_event", None)
+        if loop is not None and ev is not None:
+            try:
+                loop.call_soon_threadsafe(ev.set)
+            except Exception:
+                pass
+        t.join(timeout=4.0)
+
+    t = threading.Thread(target=server_thread, name="pw-server", daemon=True)
+    win = MainWindow(hub, srv, stop_server)
+    win.show()
+    t.start()
+
+    # 服务线程异常退出时提示（不影响正常使用）
+    def check_dead() -> None:
+        if holder["done"] and holder["error"] and not win._quitting:
+            QMessageBox.critical(win, "Phonewheel", str(holder["error"]))
+            win._do_quit()
+
+    guard = QTimer()
+    guard.timeout.connect(check_dead)
+    guard.start(250)
+
+    shot = os.environ.get("PW_UI_SHOT")
+    if shot:
+        def _grab() -> None:
+            try:
+                win._refresh()
+                win.grab().save(shot)
+                srv.log("UI screenshot saved: " + shot)
+            except Exception as exc:
+                srv.log("UI screenshot failed: %r" % (exc,))
+            win._do_quit()
+        QTimer.singleShot(1300, _grab)
+        guard.stop()  # 截图自检时不弹窗
+
+    rc = app.exec()
+    stop_server()
+    return rc if isinstance(rc, int) else 0

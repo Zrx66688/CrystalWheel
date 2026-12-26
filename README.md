@@ -1,0 +1,109 @@
+# Phonewheel · 掌舵
+
+把手机变成电脑游戏方向盘：手机端提供虚拟方向盘、线性踏板和自定义按键，通过局域网 HTTPS / WebSocket 把操作实时发给电脑端，电脑端用 ViGEmBus 虚拟 Xbox 360 手柄（XInput）输出给游戏。
+
+针对 **Euro Truck Simulator 2 / American Truck Simulator** 做了适配：车辆仪表遥测、按键状态同步。
+
+## 功能
+
+- **虚拟方向盘与踏板**：左侧方向盘支持绝对值转向（转到哪、车轮转到哪，回中即回正）；右侧线性油门 / 刹车模拟量输出，可切换键盘兼容模式。
+- **按键布局**：方向盘正上方固定四键（大灯、车道保持、喇叭、视角），中央两行自定义按键，两侧转向灯，默认两个空位排在末尾；支持自定义按键顺序与按键映射。
+- **多尺寸自适应**：按屏幕宽高分档适配，小屏自动隐藏次要按键，不改动用户配置。
+- **仪表盘与状态同步**：通过随附 `scs-telemetry.dll` 读取 SCS 遥测，显示时速 / 转速 / 挡位 / 定速巡航 / 限速 / 油量续航；超速时时速表半圆周围亮起红色呼吸光晕；双闪、转向灯、手刹、爆闪灯、ACC 巡航、大灯（关 / 示宽 / 近光 / 远光）与雨刷（关 / 间歇 / 慢 / 中 / 快）随游戏内状态高亮并显示档位角标。
+- **桌面端面板**：配对二维码 / 配对码、连接状态、实时手柄输出；点窗口 X 静默最小化到托盘，不打扰游戏。
+
+## 环境要求
+
+- Windows 10 / 11
+- [ViGEmBus 驱动](https://github.com/ViGEm/ViGEmBus)（虚拟 Xbox 360 手柄必需）
+- Python 3.10+
+- 手机与电脑在同一局域网
+
+## 快速开始
+
+```bash
+pip install -r requirements.txt
+python server.py
+```
+
+启动后电脑端会显示配对码与二维码。手机有两种用法：
+
+1. **浏览器直接打开**：访问面板显示的 `https://<电脑局域网IP>:8443/?p=<配对码>`（自签名证书需点「继续访问」）。
+2. **安装 Android App**：用 `apk/` 下的源码构建 `Phonewheel.apk`（仅负责配对，驾驶页仍由电脑端实时下发）。
+
+首次使用建议：**先启动本程序，再启动欧卡2**，让虚拟手柄在游戏启动前就位；仪表遥测插件 `scs-telemetry.dll` 会由程序自动安装到游戏 `bin/win_x64/plugins/`，首次需重启一次游戏。
+
+## 关于 XInput 绑定
+
+程序会自动把欧卡2 存档里的 `device joy` 切换为 `xinput.xinput_gamepad_1`，并同步校正踏板轴映射：
+
+| 设备类型 | 油门 / 刹车轴 | 反转常量 |
+| --- | --- | --- |
+| DirectInput（Di8） | 合并轴 `joy.z`（RT 负、LT 正） | `c_jithrottle=1` |
+| XInput（`xinput.xinput_gamepad_1`） | 独立轴 `joy.rt` / `joy.lt` | `c_jithrottle=0` |
+
+此外，若游戏内曾把 RT/LT 绑定成「油门/刹车」数字按钮，存档的 `mix dforward` / `mix dbackward` 可能混入 `derived(joy.b8?0, joy.rt)` 之类扳机派生按钮，与 `forward = dforward + aforward` 叠加后会把模拟量顶满，导致油门/刹车变成 0/1 开关。程序启动时会检测并还原为纯键盘键，且退出时不还原这两行。
+
+程序退出时会还原本次修改的存档设置；如果存档原本已是 XInput 目标态，则以校正后的 XInput 映射为基线，不会回退成 Di8 轴。
+
+## 打包桌面程序
+
+```bash
+pip install pyinstaller
+pyinstaller --onefile --noconsole --clean --name Phonewheel --icon Phonewheel.ico \
+  --add-data "web;web" --add-data "scs-telemetry.dll;." --add-data "Phonewheel.ico;." \
+  --hidden-import desktop_ui --collect-all vgamepad server.py
+```
+
+## 构建 Android App
+
+使用 Android SDK build-tools（aapt2 / d8 / zipalign / apksigner）与 JDK 17：
+
+```bash
+# 先生成自己的签名密钥（切勿提交 *.keystore）
+keytool -genkeypair -v -keystore my-release.keystore -alias pocketwheel \
+  -keyalg RSA -keysize 2048 -validity 10000
+
+aapt2 compile --dir apk/res -o build/compiled
+aapt2 link -o build/base.apk -I "$ANDROID_HOME/platforms/android-33/android.jar" \
+  --manifest apk/AndroidManifest.xml --min-sdk-version 24 --target-sdk-version 33 \
+  -A apk/assets --java build/gen build/compiled/*.flat
+javac -encoding UTF-8 -source 8 -target 8 -classpath "$ANDROID_HOME/platforms/android-33/android.jar" \
+  -d build/classes $(find apk/src build/gen -name '*.java')
+java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release \
+  --lib "$ANDROID_HOME/platforms/android-33/android.jar" --min-api 24 \
+  --output build/dex $(find build/classes -name '*.class')
+# 将 build/dex/classes.dex 合入 build/base.apk，zipalign 后用 apksigner 签名
+```
+
+## 目录结构
+
+```
+.
+├── server.py               # 电脑端服务：HTTPS/WSS、虚拟手柄、遥测、存档自动切换
+├── desktop_ui.py           # PySide6 桌面端窗口与系统托盘
+├── requirements.txt        # Python 依赖
+├── Phonewheel.ico          # 程序图标
+├── scs-telemetry.dll       # SCS 遥测插件（程序自动安装到游戏）
+├── web/                    # 手机驾驶页（由电脑端下发）
+│   ├── index.html
+│   ├── app.js
+│   └── style.css
+└── apk/                    # Android 配对 App 源码
+    ├── AndroidManifest.xml
+    ├── assets/setup.html   # 配对页
+    ├── res/                # 图标与字符串资源
+    └── src/com/pocketwheel/app/MainActivity.java
+```
+
+## 致谢与来源
+
+- [`scs-telemetry.dll`](https://github.com/RenCloud/scs-sdk-plugin) 来自 **RenCloud/scs-sdk-plugin**（MIT 许可，基于 [nlhans/ets2-sdk-plugin](https://github.com/nlhans/ets2-sdk-plugin)）。该插件把 SCS Telemetry SDK 数据写入共享内存 `Local\SCSTelemetry`（rev 12），本程序通过 `ctypes` 只读方式获取仪表数据；其版权归原作者所有，随程序附带仅为省去用户手动安装步骤。
+- 虚拟手柄依赖 [ViGEmBus](https://github.com/ViGEm/ViGEmBus) 与 [vgamepad](https://github.com/leonmass/vgamepad)；HTTPS/WebSocket 服务使用 [aiohttp](https://github.com/aio-libs/aiohttp)（Apache-2.0）。
+- 遥测数据格式参考 [SCS Software Telemetry SDK](https://modding.scssoft.com/wiki/Documentation/Engine/SDK/Telemetry)。
+
+## 许可
+
+本项目代码采用 MIT License，详见 [LICENSE](LICENSE)；第三方组件各自遵循其原许可。
+
+本项目与 SCS Software 无关，仅用于个人学习与娱乐。

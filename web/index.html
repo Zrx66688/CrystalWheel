@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0a0709">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Phonewheel · 掌舵</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Cdefs%3E%3ClinearGradient%20id='p'%20x1='.12'%20y1='.05'%20x2='.88'%20y2='.95'%3E%3Cstop%20offset='0'%20stop-color='%23ffe4f3'/%3E%3Cstop%20offset='.42'%20stop-color='%23ffa1d6'/%3E%3Cstop%20offset='1'%20stop-color='%23d96fae'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20x='2'%20y='2'%20width='60'%20height='60'%20rx='14'%20fill='%23140b10'/%3E%3Crect%20x='2.6'%20y='2.6'%20width='58.8'%20height='58.8'%20rx='13.5'%20fill='none'%20stroke='%235a3449'%20stroke-width='.9'/%3E%3Cg%20fill='none'%20stroke='url(%23p)'%20stroke-linecap='round'%3E%3Cpath%20d='M32%2032H15.5M32%2032H48.5M32%2032V48.5'%20stroke-width='5'/%3E%3Ccircle%20cx='32'%20cy='32'%20r='19'%20stroke-width='5.5'/%3E%3C/g%3E%3Cpath%20d='M15.5%2024.2A18.25%2018.25%200%200%201%2024.2%2015.5'%20fill='none'%20stroke='%23fff'%20stroke-opacity='.5'%20stroke-width='1.2'%20stroke-linecap='round'/%3E%3Crect%20x='29.3'%20y='10'%20width='5.4'%20height='6'%20rx='2.7'%20fill='%23fff4fb'/%3E%3Ccircle%20cx='32'%20cy='32'%20r='7.25'%20fill='url(%23p)'/%3E%3Ccircle%20cx='32'%20cy='32'%20r='3.8'%20fill='%23170b12'/%3E%3Ccircle%20cx='32'%20cy='32'%20r='1.35'%20fill='%23ffc4e4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- 竖屏提示 -->
+<div id="portraitHint">
+  <div class="ph-icon">⟳</div>
+  <div class="ph-title">请把手机横过来</div>
+</div>
+
+<!-- 主界面 -->
+<div id="app" class="hidden">
+  <header class="topbar">
+    <div class="conn wait" id="connBadge"><span class="dot"></span><span id="connText">连接中…</span></div>
+    <div class="brand">PHONE<b>WHEEL</b></div>
+    <div class="top-right">
+      <button id="presetBtn" class="pill"><span id="presetName">卡车</span><span class="caret">▾</span></button>
+      <button id="settingsBtn" class="icon-btn" aria-label="设置">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08A1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08A1.7 1.7 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- 左下：方向盘上方四键（大灯/车道保持/喇叭/视角，与右侧视野板左右对称）+ 虚拟方向盘（左右两侧固定左/右转向灯） -->
+    <section class="steer-col">
+      <div class="wheel-keys" id="wheelKeys">
+        <button type="button" class="act" data-key="headlight" data-mode="pulse" aria-label="大灯" title="大灯（随游戏同步 关/示宽/近光/远光）">
+          <span class="act-ico">☀</span><span class="act-txt">大灯</span><span class="act-stage"></span><span class="act-key" data-k="headlight">L</span>
+        </button>
+        <button type="button" class="act" data-key="lanekeep" data-mode="pulse" aria-label="车道保持" title="车道保持">
+          <span class="act-ico">⊣</span><span class="act-txt">车道保持</span><span class="act-key" data-k="lanekeep">Num0</span>
+        </button>
+        <button type="button" class="act" data-key="horn" data-mode="hold" aria-label="喇叭" title="喇叭（按住）">
+          <span class="act-ico">◉</span><span class="act-txt">喇叭</span><span class="act-key" data-k="horn">H</span>
+        </button>
+        <button type="button" class="act" data-key="camera" data-mode="pulse" aria-label="视角" title="视角">
+          <span class="act-ico">◎</span><span class="act-txt">视角</span><span class="act-key" data-k="camera">9</span>
+        </button>
+      </div>
+      <div class="wheel-wrap">
+        <button type="button" class="turn-btn left" data-btn="lb" data-mode="pulse" aria-label="左转灯" title="左转灯（虚拟手柄 LB）"><span class="turn-ico">◀</span><span class="turn-txt">左转灯</span></button>
+        <div class="wheel" id="wheel" aria-label="虚拟方向盘">
+        <svg class="wheel-svg" viewBox="0 0 240 240">
+          <defs>
+            <radialGradient id="hubGrad" cx="50%" cy="38%" r="68%">
+              <stop offset="0" style="stop-color:var(--rim-hi)"/>
+              <stop offset="1" style="stop-color:var(--rim-deep)"/>
+            </radialGradient>
+            <linearGradient id="rimGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" style="stop-color:var(--rim-1)"/>
+              <stop offset="0.55" style="stop-color:var(--rim-2)"/>
+              <stop offset="1" style="stop-color:var(--rim-3)"/>
+            </linearGradient>
+          </defs>
+          <!-- 外圈进度轨道（固定）：显示转向力度 -->
+          <path id="wTrack" class="w-track" d=""/>
+          <path id="wArc" class="w-arc" d="" opacity="0"/>
+          <!-- 可旋转的方向盘本体 -->
+          <g id="wheelRot">
+            <circle cx="120" cy="120" r="88" fill="none" style="stroke:var(--bg-deep)" stroke-width="27"/>
+            <circle cx="120" cy="120" r="88" fill="none" stroke="url(#rimGrad)" stroke-width="21"/>
+            <circle cx="120" cy="120" r="77" fill="none" style="stroke:var(--rim-3)" stroke-width="2.5" opacity=".95"/>
+            <circle cx="120" cy="120" r="98.5" fill="none" style="stroke:var(--line2)" stroke-width="1.2" opacity=".8"/>
+            <!-- 三辐条（经典 T 形：左右 + 下） -->
+            <g style="stroke:var(--spoke)" stroke-width="16" stroke-linecap="round">
+              <line x1="120" y1="120" x2="44" y2="120"/>
+              <line x1="120" y1="120" x2="196" y2="120"/>
+              <line x1="120" y1="120" x2="120" y2="196"/>
+            </g>
+            <g style="stroke:var(--spoke-hl)" stroke-width="3" stroke-linecap="round" opacity=".8">
+              <line x1="84" y1="115.5" x2="52" y2="115.5"/>
+              <line x1="84" y1="124.5" x2="52" y2="124.5"/>
+              <line x1="124.5" y1="156" x2="124.5" y2="188"/>
+              <line x1="115.5" y1="156" x2="115.5" y2="188"/>
+            </g>
+            <!-- 12 点方向回正标记 -->
+            <path class="w-mark" d="M120 17 L109 36 H131 Z"/>
+            <circle cx="120" cy="120" r="35" fill="url(#hubGrad)" style="stroke:var(--hub-stroke)" stroke-width="2.5"/>
+            <circle cx="120" cy="120" r="25" fill="none" style="stroke:var(--hub-ring)" stroke-width="1.5"/>
+            <text class="w-hub" x="120" y="125.5" text-anchor="middle" font-size="15" font-weight="800" font-family="Bahnschrift,Segoe UI,sans-serif" letter-spacing="1">PW</text>
+          </g>
+        </svg>
+        </div>
+        <button type="button" class="turn-btn right" data-btn="rb" data-mode="pulse" aria-label="右转灯" title="右转灯（虚拟手柄 RB）"><span class="turn-ico">▶</span><span class="turn-txt">右转灯</span></button>
+      </div>
+    </section>
+
+    <!-- 中央：车辆仪表盘 + 欧卡按键 -->
+    <section class="dash" id="dash">
+      <div class="gauge-wrap" id="gaugeWrap">
+        <svg class="gauge" id="gauge" viewBox="0 0 440 262" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="speed-readout">
+          <div class="speed-num"><span id="spdNum">--</span><small>km/h</small></div>
+          <div class="speed-sub">
+            <span class="blink" id="blinkL">◀</span>
+            <span class="gear-tag" id="dashGear">N</span>
+            <span class="blink" id="blinkR">▶</span>
+            <span class="sub-sep">·</span>
+            <span id="dashOdo">-- km</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="rpm-row">
+        <span class="rpm-k">转速</span>
+        <div class="rpm-bar"><i id="rpmBar"></i></div>
+        <span class="rpm-v"><b id="rpmNum">--</b><small>rpm</small></span>
+      </div>
+
+      <div class="tiles">
+        <div class="tile" id="tileCruise">
+          <span class="t-k">定速巡航</span>
+          <div class="t-v"><b id="cruiseVal">--</b><small id="cruiseUnit"></small></div>
+        </div>
+        <div class="tile" id="tileLimit">
+          <span class="t-k">限速</span>
+          <div class="t-v"><b id="limitVal">--</b><small id="limitUnit">km/h</small></div>
+        </div>
+        <div class="tile" id="tileLane" title="欧卡2 / SCS 遥测 SDK 不提供车道保持数据">
+          <span class="t-k">车道保持</span>
+          <div class="t-v"><b id="laneVal" class="dim">—</b><small>游戏未提供</small></div>
+        </div>
+        <div class="tile" id="tileFuel">
+          <span class="t-k">油量 · 续航</span>
+          <div class="t-v"><b id="fuelVal">--</b><small id="rangeVal"></small></div>
+        </div>
+      </div>
+
+      <div class="dash-foot">
+        <span id="teleState" class="ctrl-state">仪表：等待游戏</span>
+        <button id="centerBtn" class="mini">方向盘回正</button>
+      </div>
+
+      <!-- 功能按钮（由 app.js 按顺序动态渲染：6 个内置功能键 + 自定义按键 + 2 个自定义空位（默认最末），固定两行） -->
+      <div class="actions" id="actions"></div>
+    </section>
+
+    <!-- 右下：视野操控（横跨刹车 + 油门上方）→ 刹车 / 换挡 → 油门 -->
+    <div class="pedals">
+      <!-- 视野操控：手指拖动 → 右摇杆绝对视角，松手按设定速度平滑回正 -->
+      <div class="look" id="lookPad" aria-label="视野操控">
+        <div class="look-head">
+          <span class="look-name">视野</span>
+        </div>
+        <div class="look-area" id="lookArea">
+          <div class="look-cross"></div>
+          <div class="look-knob off" id="lookKnob"></div>
+        </div>
+      </div>
+
+      <!-- 定速巡航加减速（挡位左侧）：Page Up 加速 / Page Down 减速 -->
+      <div class="cc" id="cruiseCtl" aria-label="定速巡航加减速">
+        <div class="cc-title">定速巡航</div>
+        <div class="cc-btns">
+          <button class="cc-btn" type="button" data-key="cruisedown" data-mode="pulse"><span class="cc-ico">－</span><span class="cc-k" data-k="cruisedown">PgDn</span></button>
+          <button class="cc-btn" type="button" data-key="cruiseup" data-mode="pulse"><span class="cc-ico">＋</span><span class="cc-k" data-k="cruiseup">PgUp</span></button>
+        </div>
+      </div>
+
+      <div class="pedal brake" id="brake">
+        <div class="pedal-fill"></div>
+        <div class="pedal-head"><span class="pedal-name">刹车</span><span class="pedal-key">LT</span></div>
+        <div class="pedal-mid">
+          <div class="pedal-pct" id="brakePct">0<small>%</small></div>
+          <div class="pedal-cm" id="brakeCm">松开</div>
+        </div>
+      </div>
+
+      <!-- 换挡磁吸滑块：D 前进 / N 空挡 / R 倒挡（油门正上方） -->
+      <div class="gear" id="gear" aria-label="换挡 D/N/R">
+        <div class="gear-track" id="gearTrack">
+          <span class="gear-opt" data-g="D">D</span>
+          <span class="gear-opt" data-g="N">N</span>
+          <span class="gear-opt" data-g="R">R</span>
+          <div class="gear-knob" id="gearKnob"></div>
+        </div>
+      </div>
+
+      <div class="pedal throttle" id="throttle">
+        <div class="pedal-fill"></div>
+        <div class="pedal-head"><span class="pedal-name">油门</span><span class="pedal-key">RT</span></div>
+        <div class="pedal-mid">
+          <div class="pedal-pct" id="thrPct">0<small>%</small></div>
+          <div class="pedal-cm" id="thrCm">松开</div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- 抽屉遮罩 -->
+<div id="mask" class="mask hidden"></div>
+
+<!-- 预设面板 -->
+<section id="presetSheet" class="sheet preset-sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title"><h3>驾驶预设</h3><span class="sheet-sub">点一下立即套用</span></div>
+    <div class="sheet-head-r"><button class="sheet-close" data-close>关闭</button></div>
+  </div>
+  <div class="sheet-body">
+    <div class="preset-grid" id="presetGrid"></div>
+  </div>
+</section>
+
+<!-- 设置面板 -->
+<section id="settingsSheet" class="sheet set-sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title"><h3>手感设置</h3><span class="sheet-sub">调整即时生效 · 自动保存在本机</span></div>
+    <div class="sheet-head-r">
+      <button id="tutorialBtn" type="button" class="head-btn">使用教程</button>
+      <button class="sheet-close" data-close>关闭</button>
+    </div>
+  </div>
+  <div class="sheet-body set-body">
+    <div class="set-col">
+    <div class="set-group">
+      <div class="set-title">转向</div>
+      <div class="slider-row">
+        <label><span>方向盘总角度</span><span class="val"><b id="lockVal">1080</b>°</span></label>
+        <input type="range" id="lock" min="360" max="1800" step="30" value="1080">
+      </div>
+      <div class="slider-row">
+        <label><span>转向死区</span><span class="val"><b id="dzVal">0</b>%</span></label>
+        <input type="range" id="deadzone" min="0" max="12" step="0.5" value="0">
+      </div>
+      <div class="slider-row">
+        <label><span>转向曲线</span><span class="val"><b id="curveVal">1.00</b></span></label>
+        <input type="range" id="curve" min="0.5" max="2" step="0.05" value="1">
+      </div>
+      <label class="check"><span>松手自动回正</span><input type="checkbox" id="autoCenter" checked></label>
+    </div>
+    </div>
+
+    <div class="set-col">
+    <div class="set-group">
+      <div class="set-title">踏板 / 换挡</div>
+      <div class="slider-row">
+        <label><span>踏板曲线</span><span class="val"><b id="pedalCurveVal">1.00</b></span></label>
+        <input type="range" id="pedalCurve" min="0.6" max="2" step="0.05" value="1">
+      </div>
+    </div>
+    <div class="set-group">
+      <div class="set-title">界面配色</div>
+      <div class="themes" id="themeSwatches"></div>
+      <div class="color-row">
+        <label class="color-pick"><span>主色</span><input type="color" id="accentPick" value="#ffa1d6"></label>
+        <label class="color-pick"><span>辅色</span><input type="color" id="accent2Pick" value="#c3b1ff"></label>
+      </div>
+    </div>
+    </div>
+
+    <div class="set-col">
+    <div class="set-group">
+      <div class="set-title">视野操控</div>
+      <div class="slider-row">
+        <label><span>视野灵敏度</span><span class="val"><b id="lookSensVal">1.4</b></span></label>
+        <input type="range" id="lookSens" min="0.4" max="3" step="0.1" value="1.4">
+      </div>
+      <div class="slider-row">
+        <label><span>松手回正速度</span><span class="val"><b id="lookBackVal">1</b>s</span></label>
+        <div class="seg" id="lookBackSeg">
+          <button type="button" data-v="0.5">0.5s</button>
+          <button type="button" data-v="1">1s</button>
+          <button type="button" data-v="2">2s</button>
+          <button type="button" data-v="3">3s</button>
+          <button type="button" data-v="5">5s</button>
+        </div>
+      </div>
+      <div class="check-row">
+        <label class="check"><span>水平反转</span><input type="checkbox" id="lookFlipX"></label>
+        <label class="check"><span>垂直反转</span><input type="checkbox" id="lookFlipY"></label>
+      </div>
+    </div>
+
+    <div class="set-group">
+      <div class="set-title">功能按键</div>
+      <button id="openKeysBtn" type="button" class="set-link-btn"><span>按键映射 · 自定义按键</span><b>›</b></button>
+      <div class="set-link-sub" id="keysSummary">全部默认 · 自定义 0 个</div>
+    </div>
+    </div>
+  </div>
+  <div class="sheet-actions">
+    <button id="resetCfg" class="ghost-btn">恢复默认</button>
+    <button id="pairAgain" class="ghost-btn hidden">连接另一台电脑</button>
+    <button id="saveCfg" class="primary-btn">保存并关闭</button>
+  </div>
+</section>
+
+<!-- 教程面板（四步向导：左侧步骤标签 + 右侧卡片） -->
+<section id="tutorialSheet" class="sheet tut-sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title"><h3>使用教程</h3><span class="sheet-sub">四步看懂全部操作</span></div>
+    <div class="sheet-head-r">
+      <button class="sheet-close" data-close>关闭</button>
+    </div>
+  </div>
+  <div class="tut-layout">
+    <nav class="tut-nav" id="tutNav" aria-label="教程步骤">
+      <button type="button" class="tut-tab on" data-step="0"><span class="tut-no">01</span><span class="tut-tab-t"><b>快速上手</b><small>启动顺序与配对</small></span></button>
+      <button type="button" class="tut-tab" data-step="1"><span class="tut-no">02</span><span class="tut-tab-t"><b>界面操作</b><small>每个控件怎么用</small></span></button>
+      <button type="button" class="tut-tab" data-step="2"><span class="tut-no">03</span><span class="tut-tab-t"><b>设置项说明</b><small>手感参数怎么调</small></span></button>
+      <button type="button" class="tut-tab" data-step="3"><span class="tut-no">04</span><span class="tut-tab-t"><b>注意事项</b><small>焦点、插件与存档</small></span></button>
+    </nav>
+    <div class="sheet-body tutorial" id="tutBody">
+      <div class="tut-pane active" data-step="0">
+        <div class="tut-pane-h"><span class="tut-no">01</span>快速上手</div>
+        <ol class="tut-list">
+          <li>先在电脑上启动 <b>Phonewheel</b>，再打开<b>欧卡2</b>（虚拟手柄需在游戏启动前就位）。</li>
+          <li>手机与电脑连同一个 Wi-Fi，打开 App 配对（只需一次，之后自动连接）；横握手机进入驾驶界面。</li>
+          <li>手柄会自动切换为 Phonewheel 虚拟 Xbox 360 手柄，直接进游戏即可；退出本程序自动还原存档。</li>
+          <li>若某项功能在游戏里没反应：在欧卡2「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。</li>
+        </ol>
+      </div>
+      <div class="tut-pane" data-step="1">
+        <div class="tut-pane-h"><span class="tut-no">02</span>界面操作</div>
+        <ul class="tut-list two">
+          <li><b>转向</b>：左下角方向盘，手指按住绕圆心转；屏幕盘与欧卡2 方向盘 1:1 同角度（默认总角度 1080°），松手回正。</li>
+          <li><b>刹车 / 油门</b>：右下两列踏板，按住位置即开度，向上滑线性到 100%，松手归零。</li>
+          <li><b>换挡</b>：油门上方滑块，上 D / 中 N / 下 R（右 Shift 升档 / 右 Ctrl 降档）；打开软件默认 N 空挡，并与游戏内实际挡位自动同步。</li>
+          <li><b>定速巡航</b>：挡位左侧 － / ＋（Page Down / Page Up，长按连发）。</li>
+          <li><b>视野</b>：刹车与油门上方的触控板，按住往哪拖视线就往哪转（右摇杆绝对视角），松手按设定速度平滑回正。</li>
+          <li><b>仪表盘</b>：中央显示时速、转速、定速巡航、限速、油量续航；超过限速时时速表周围亮起红色呼吸光晕；欧卡2 不提供车道保持数据。</li>
+          <li><b>按键状态同步</b>：双闪、左右转向灯、手刹、爆闪灯、ACC 巡航、大灯与雨刷会随游戏内实际状态高亮；大灯区分「示宽 / 近光 / 远光」，雨刷区分「间歇 / 慢 / 中 / 快」，不同档位用不同高亮与角标显示；喇叭、视角、闪远光、车道保持等游戏不提供状态的功能仅在按住时点亮。</li>
+          <li><b>转向灯</b>：方向盘左侧「左转灯」（LB）/ 右侧「右转灯」（RB）。</li>
+          <li><b>方向盘上方快捷键</b>：与右侧「视野」对称的位置固定四个常用键——大灯 L、车道保持 Num0、喇叭 H（按住）、视角 9。</li>
+          <li><b>功能按键</b>：中央仪表下方固定两行，为双闪、雨刷、手刹、短亮远光、爆闪灯、ACC 巡航，以及可添加的文字按键；默认最后两格是「空位」，可自定义名字和键盘按键。</li>
+        </ul>
+      </div>
+      <div class="tut-pane" data-step="2">
+        <div class="tut-pane-h"><span class="tut-no">03</span>设置项说明</div>
+        <ul class="tut-list two">
+          <li><b>方向盘总角度</b>：左右打满的总度数，按欧卡2 转向设置调整。</li>
+          <li><b>转向死区 / 转向曲线</b>：死区越小越跟手；曲线 1.00 为线性。</li>
+          <li><b>踏板曲线</b>：1.00 为线性。</li>
+          <li><b>视野灵敏度</b>：越大拖一点转得越多。</li>
+          <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
+          <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
+          <li><b>按键映射</b>：设置 → 功能按键，可把每个功能改成任意键盘键（字母 / 数字 / 方向键 / F1–F12 / 小键盘等）；主界面两个空位可自定义名字和按键；也可添加自定义文字按键（点按或按住）。</li>
+          <li><b>按键顺序</b>：设置 → 功能按键 → 调整按键顺序，可自由排列中央网格里的每一个按键（空位、功能键与自定义按键都支持，点 ‹ › 前后移动）；方向盘上方四键位置固定；小屏设备会自动收起次要按键，配置不会丢失。</li>
+        </ul>
+      </div>
+      <div class="tut-pane" data-step="3">
+        <div class="tut-pane-h"><span class="tut-no">04</span>注意事项</div>
+        <ul class="tut-list">
+          <li><b>键盘快捷键</b>：双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 大灯 / 闪远光 / 爆闪灯 / 车道保持 / ACC / 换挡 / 定速巡航走欧卡2 默认键盘快捷键，游戏窗口需保持焦点；键位不同可在设置 → 功能按键里改成你游戏里的实际按键，空位与自定义按键也会按你设置的键发送。</li>
+          <li><b>仪表数据</b>：来自随附的 <code>scs-telemetry.dll</code>，程序会自动安装到游戏 <code>bin/win_x64/plugins/</code>，首次需重启一次欧卡2。</li>
+          <li><b>存档还原</b>：视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；键盘兼容模式下视野不可用。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <span class="foot-tip"><b id="tutStep">1</b> / 4 · 之后可在「设置 → 使用教程」再看</span>
+    <button id="tutPrev" type="button" class="ghost-btn hidden">上一步</button>
+    <button id="tutNext" type="button" class="primary-btn tut-done">下一步 →</button>
+  </div>
+</section>
+
+<!-- 按键映射与自定义按键 -->
+<section id="keysSheet" class="sheet keys-sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title"><h3>按键映射</h3><span class="sheet-sub">点键位按钮改成你游戏里的实际按键 · 修改立即生效并自动记住</span></div>
+    <div class="sheet-head-r"><button class="sheet-close" data-close>关闭</button></div>
+  </div>
+  <div class="sheet-body keys-body">
+    <div class="keys-col">
+      <div class="keys-col-h"><span>功能按键</span><small>空位可自定义名字 / 按键 · 点右侧改键</small></div>
+      <div class="km-grid slot-grid" id="slotGrid"></div>
+      <div class="km-grid" id="kmGrid"></div>
+    </div>
+    <div class="keys-side">
+      <div class="keys-col">
+        <div class="keys-col-h"><span>自定义按键</span><small>最多 8 个 · 显示在主界面按键网格</small></div>
+        <div class="custom-list" id="customList"></div>
+        <button id="addCustom" type="button" class="add-custom-btn">＋ 添加自定义按键</button>
+      </div>
+      <div class="keys-col keys-tip-col">
+        <div class="keys-col-h"><span>按键顺序</span><small>主界面上的按钮可自由排列</small></div>
+        <div class="keys-tip">默认两个空位排在最末。点下方「调整按键顺序」可自由排列中央网格里的每一个按键（方向盘上方四键位置固定）；小屏设备会自动收起次要按键（已配置空位与自定义按键保留）。</div>
+        <div class="op-preview" id="orderPreview"></div>
+      </div>
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <span class="foot-tip">双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 灯光 / 定速 / 换挡 / 自定义等全部可改</span>
+    <button id="openOrderBtn" type="button" class="ghost-btn">调整按键顺序</button>
+    <button id="resetKeys" type="button" class="ghost-btn">恢复默认映射</button>
+    <button id="keysDone" type="button" class="primary-btn">完成</button>
+  </div>
+</section>
+
+<!-- 键盘按键选择器（叠在按键映射面板之上） -->
+<div id="keyPicker" class="kp-overlay hidden">
+  <div class="kp-box">
+    <div class="kp-head">
+      <div class="kp-title"><b id="kpTitle">选择按键</b><span id="kpSub">点一下要映射的键盘按键</span></div>
+      <button id="kpClose" class="sheet-close" type="button">取消</button>
+    </div>
+    <div class="kp-tabs" id="kpTabs"></div>
+    <div class="kp-grid" id="kpGrid"></div>
+  </div>
+</div>
+
+<!-- 主界面按键顺序调整 -->
+<div id="orderPicker" class="kp-overlay hidden">
+  <div class="kp-box op-box">
+    <div class="kp-head">
+      <div class="kp-title"><b>调整按键顺序</b><span>点 ‹ › 前后移动 · 中央网格的空位、功能键与自定义按键（方向盘上方四键固定）</span></div>
+      <div class="kp-head-r">
+        <button id="opReset" class="head-btn" type="button">恢复默认顺序</button>
+        <button id="opClose" class="sheet-close" type="button">完成</button>
+      </div>
+    </div>
+    <div class="op-list" id="opList"></div>
+  </div>
+</div>
+
+<!-- 未配对 / 提示遮罩 -->
+<div id="needPair" class="hidden">
+  <div class="gate-card">
+    <div class="gate-logo">PHONE<b>WHEEL</b></div>
+    <div class="gate-desc">还没有配对码</div>
+    <div class="pair-help">请用手机扫描电脑端面板上的二维码<br>（电脑上打开 <code>http://127.0.0.1:8080/panel</code>）</div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

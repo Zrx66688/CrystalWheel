@@ -1,0 +1,47 @@
+# 操作系统与编辑器
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/*
+!.vscode/settings.json
+*.swp
+*~
+
+# 签名密钥与凭据（严禁提交）
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+*.idsig
+secrets.json
+
+# Python
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.spec
+.venv/
+venv/
+
+# Android 构建产物
+apk/build/
+apk/gen/
+*.dex
+
+# 发布二进制（请通过 GitHub Releases 分发）
+*.exe
+*.apk
+*.zip
+
+# 日志与本地运行数据
+*.log
+*.tmp
+*.bak
+*.pw_tmp
+ets2_autoswitch.json

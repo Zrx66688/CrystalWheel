@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Phonewheel · 连接电脑</title>
+<style>
+:root{
+  --bg:#0a0709; --panel:#140c11; --panel2:#110a0e; --line:#3a2232;
+  --txt:#f8eef4; --dim:#a58c98; --pink:#ffa1d6; --pink-d:#d66aa6;
+  --pink-rgb:255 161 214; --violet-rgb:195 177 255;
+  --amber:#ffb547; --red:#ff5d5d;
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+  --safe-l:env(safe-area-inset-left,0px); --safe-r:env(safe-area-inset-right,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+  font-family:'HarmonyOS Sans SC','MiSans','PingFang SC','Microsoft YaHei',system-ui,sans-serif;
+  overflow:hidden;user-select:none;-webkit-user-select:none}
+body{
+  background:
+    radial-gradient(900px 420px at 18% 8%, rgb(var(--pink-rgb) / .10), transparent 60%),
+    radial-gradient(700px 380px at 92% 100%, rgb(var(--violet-rgb) / .10), transparent 60%),
+    var(--bg);
+}
+.stage{height:100%;display:flex;align-items:center;justify-content:center;
+  padding:calc(12px + var(--safe-t)) calc(20px + var(--safe-r)) calc(12px + var(--safe-b)) calc(20px + var(--safe-l));gap:clamp(16px,5vw,56px)}
+/* 左侧品牌 */
+.brand{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;flex:0 0 auto}
+.logo{width:clamp(54px,12vh,92px);height:clamp(54px,12vh,92px);border-radius:24%;background:linear-gradient(160deg,#24141e,#0b0709);
+  border:1px solid var(--line);display:flex;align-items:center;justify-content:center;
+  box-shadow:0 12px 34px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.05)}
+.logo svg{width:94%;height:94%}
+.bname{margin-top:12px;font-size:clamp(17px,3.2vh,24px);font-weight:800;letter-spacing:.22em;color:var(--txt)}
+.bname b{color:var(--pink);font-weight:800}
+.bsub{margin-top:6px;font-size:clamp(11px,1.7vh,13px);color:var(--dim);letter-spacing:.32em}
+.btag{margin-top:10px;font-size:clamp(11px,1.6vh,12px);color:#c7a9b8;padding:4px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.02)}
+
+/* 右侧连接卡 */
+.card{flex:1 1 420px;max-width:460px;min-width:0;background:linear-gradient(180deg,rgba(22,13,19,.96),rgba(14,9,12,.96));
+  border:1px solid var(--line);border-radius:22px;padding:clamp(14px,2.8vh,22px) clamp(16px,2.4vw,24px);
+  box-shadow:0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.04)}
+.card h1{margin:0 0 10px;font-size:clamp(15px,2.2vh,18px);font-weight:700;letter-spacing:.06em;display:flex;align-items:center;gap:8px}
+.card h1 i{display:inline-block;width:6px;height:16px;border-radius:3px;background:var(--pink);box-shadow:0 0 10px rgb(var(--pink-rgb) / .5)}
+
+.status{display:flex;align-items:center;gap:8px;min-height:22px;margin-bottom:8px;font-size:clamp(11px,1.6vh,13px);color:var(--dim)}
+.spin{width:13px;height:13px;border-radius:50%;border:2px solid rgb(var(--pink-rgb) / .22);border-top-color:var(--pink);animation:sp .8s linear infinite;flex:0 0 auto;display:none}
+.searching .spin{display:inline-block}
+@keyframes sp{to{transform:rotate(360deg)}}
+.status.ok{color:var(--pink)}
+.status.bad{color:var(--amber)}
+.status .retry{margin-left:auto;color:#ffc2e3;border:1px solid rgb(var(--pink-rgb) / .35);background:rgb(var(--pink-rgb) / .08);
+  padding:2px 10px;border-radius:999px;font-size:11px;cursor:pointer;flex:0 0 auto;display:none}
+.status.bad .retry{display:inline-block}
+
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:2px}
+.chips:empty{display:none}
+.chip{border:1px solid rgb(var(--pink-rgb) / .35);background:rgb(var(--pink-rgb) / .08);color:var(--pink);
+  border-radius:10px;padding:5px 10px;font-size:12px;line-height:1.25;cursor:pointer;text-align:left}
+.chip small{display:block;color:#ffd0ec;font-size:10px;letter-spacing:.02em}
+.chip.on{background:rgb(var(--pink-rgb) / .2);border-color:var(--pink)}
+
+.row{display:flex;gap:10px}
+.field{flex:1 1 0;min-width:0;margin-top:8px}
+.field.code{flex:0 0 38%}
+.field label{display:block;font-size:11px;color:var(--dim);margin-bottom:5px;letter-spacing:.08em}
+.field input{width:100%;height:clamp(38px,6.4vh,46px);border-radius:12px;border:1px solid var(--line);
+  background:#100a0e;color:var(--txt);padding:0 12px;font-size:clamp(14px,2.1vh,16px);outline:none;
+  font-family:inherit;transition:border-color .15s, box-shadow .15s;user-select:text;-webkit-user-select:text}
+.field input:focus{border-color:var(--pink);box-shadow:0 0 0 3px rgb(var(--pink-rgb) / .16)}
+.field input::placeholder{color:#6b5661}
+#code{text-transform:uppercase;letter-spacing:.14em;font-weight:700;font-family:ui-monospace,'JetBrains Mono',Consolas,monospace}
+
+.err{min-height:16px;margin-top:6px;font-size:11.5px;color:var(--red);line-height:1.3}
+
+.go{width:100%;height:clamp(44px,7.4vh,52px);margin-top:6px;border:0;border-radius:14px;cursor:pointer;
+  background:linear-gradient(180deg,var(--pink),#ff7cbd);color:#2a0f1d;font-weight:800;
+  font-size:clamp(15px,2.3vh,17px);letter-spacing:.14em;font-family:inherit;
+  box-shadow:0 10px 26px rgb(var(--pink-rgb) / .28), inset 0 1px 0 rgba(255,255,255,.45);
+  transition:transform .08s, filter .15s}
+.go:active{transform:scale(.985)}
+.go:disabled{filter:grayscale(.35) brightness(.8);opacity:.75}
+.hint{margin-top:9px;font-size:11px;line-height:1.5;color:var(--dim)}
+.hint b{color:#f0dbe6;font-weight:600}
+
+/* 竖屏：上下排 */
+@media (orientation:portrait){
+  .stage{flex-direction:column;gap:14px;padding-top:calc(18px + var(--safe-t))}
+  .logo{width:64px;height:64px}
+  .bname{margin-top:8px}
+  .btag{display:none}
+  .card{flex:0 1 auto;width:100%;max-width:430px}
+}
+/* 很矮的横屏：压缩留白 */
+@media (orientation:landscape) and (max-height:400px){
+  .logo{width:50px;height:50px}
+  .bname{margin-top:7px}
+  .btag{display:none}
+  .card{border-radius:18px;padding:11px 16px}
+  .card h1{margin-bottom:6px}
+  .field{margin-top:5px}
+  .err{margin-top:3px;min-height:14px}
+  .go{margin-top:3px}
+  .hint{margin-top:6px;font-size:10.5px}
+}
+
+/* ---------- 首次启动：使用教程弹窗（四步向导） ---------- */
+.hidden{display:none !important}
+.tut-overlay{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;
+  padding:10px;background:rgba(4,2,3,.72);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.tut-modal{width:min(1080px,97vw);max-height:95dvh;display:flex;flex-direction:column;overflow:hidden;
+  background:linear-gradient(180deg,#1a1117,#0f090d);border:1px solid #3f2635;border-radius:20px;
+  box-shadow:0 28px 80px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.06);animation:popIn .2s ease}
+@keyframes popIn{from{transform:scale(.97) translateY(8px);opacity:.3}to{transform:none;opacity:1}}
+.tut-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 14px;border-bottom:1px solid #2a1a23;background:rgba(255,255,255,.015)}
+.tut-title{display:flex;align-items:baseline;gap:10px;min-width:0}
+.tut-title h2{margin:0;font-size:16px;font-weight:800;letter-spacing:.1em;display:flex;align-items:center;gap:8px;white-space:nowrap}
+.tut-title h2::before{content:"";width:4px;height:15px;border-radius:2px;background:var(--pink);box-shadow:0 0 9px rgb(var(--pink-rgb) / .65)}
+.tut-sub{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tut-x{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:9px;
+  padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+.tut-x:active{transform:scale(.96)}
+.tut-layout{flex:1;min-height:0;display:flex;align-items:stretch}
+.tut-nav{flex:none;width:clamp(160px,18vw,206px);display:flex;flex-direction:column;gap:6px;
+  padding:10px 10px 10px 14px;border-right:1px solid #2a1a23;background:rgba(255,255,255,.012);overflow-y:auto}
+.tut-tab{flex:none;display:flex;align-items:center;gap:9px;text-align:left;width:100%;
+  padding:9px 10px;border-radius:12px;border:1px solid transparent;background:transparent;color:#cfbcc6;cursor:pointer;
+  font-family:inherit;transition:background .12s, border-color .12s}
+.tut-tab .tut-no{opacity:.6;background:#2a1a23;color:#cfbcc6}
+.tut-tab-t{display:flex;flex-direction:column;gap:1px;min-width:0}
+.tut-tab-t b{font-size:13px;font-weight:700;color:#eadbe4;letter-spacing:.03em;white-space:nowrap}
+.tut-tab-t small{font-size:10.5px;color:#8f7a86;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tut-tab.on{background:rgb(var(--pink-rgb) / .10);border-color:rgb(var(--pink-rgb) / .38)}
+.tut-tab.on .tut-no{opacity:1;background:linear-gradient(180deg,#ffd0ec,var(--pink));color:#2b0a1e}
+.tut-tab.on .tut-tab-t b{color:var(--pink)}
+.tut-tab.on .tut-tab-t small{color:#d9b7c9}
+.tut-no{flex:none;font-family:Consolas,monospace;font-size:10px;font-weight:800;color:#2b0a1e;
+  background:linear-gradient(180deg,#ffd0ec,var(--pink));border-radius:6px;padding:2px 6px}
+.tut-body{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:10px 14px 12px;overscroll-behavior:contain}
+.tut-body::-webkit-scrollbar{width:5px}
+.tut-body::-webkit-scrollbar-thumb{background:#3a2232;border-radius:999px}
+.tut-pane{display:none;background:linear-gradient(180deg,#150e13,#100a0e);border:1px solid var(--line);
+  border-radius:15px;padding:12px 16px 14px;animation:fadeIn .16s ease}
+.tut-pane.active{display:block}
+@keyframes fadeIn{from{opacity:.3;transform:translateY(4px)}to{opacity:1;transform:none}}
+.tut-pane-h{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;letter-spacing:.07em;
+  color:var(--pink);margin-bottom:9px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.055)}
+.tut-list{margin:0;padding-left:18px}
+.tut-list li{font-size:13px;line-height:1.72;color:#e2d2db;margin:6px 0}
+.tut-list li::marker{color:var(--pink);font-weight:700}
+.tut-list li b{color:#fdf3f8;font-weight:700}
+.tut-list.two{columns:2;column-gap:26px}
+.tut-list.two li{break-inside:avoid;-webkit-column-break-inside:avoid}
+.tut-body code{font-family:Consolas,monospace;font-size:11.5px;background:#0b0709;border:1px solid var(--line);border-radius:5px;padding:0 4px;color:#ffb8d9}
+.tut-foot{flex:none;display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid #2a1a23;background:rgba(11,7,9,.55)}
+.tut-tip{margin-right:auto;font-size:11.5px;color:var(--dim);line-height:1.4}
+.tut-tip b{color:var(--pink);font-family:Consolas,monospace}
+.tut-prev{flex:0 0 auto;min-height:38px;padding:9px 16px;border-radius:11px;background:transparent;
+  border:1px solid var(--line);color:#cfbcc6;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap}
+.tut-prev:active{transform:scale(.97)}
+.tut-go{flex:0 0 auto;min-height:38px;min-width:140px;padding:9px 22px;border:0;border-radius:11px;cursor:pointer;
+  background:linear-gradient(180deg,#ffd0ec,var(--pink));color:#2b0a1e;font-size:13px;font-weight:800;
+  font-family:inherit;white-space:nowrap;box-shadow:0 6px 18px rgb(var(--pink-rgb) / .22), inset 0 1px 0 rgba(255,255,255,.4)}
+.tut-go:active{transform:scale(.97)}
+@media (max-width:820px){.tut-list.two{columns:1}}
+@media (max-width:640px){
+  .tut-layout{flex-direction:column}
+  .tut-nav{width:auto;flex-direction:row;border-right:none;border-bottom:1px solid #2a1a23;padding:8px 10px;gap:5px}
+  .tut-tab{padding:7px 8px}
+  .tut-tab-t small{display:none}
+}
+@media (max-height:400px){
+  .tut-head{padding:8px 12px 7px}
+  .tut-title h2{font-size:14px}
+  .tut-sub{font-size:10px}
+  .tut-x{padding:5px 10px;font-size:11px}
+  .tut-nav{padding:8px 7px 8px 10px;gap:5px}
+  .tut-tab{padding:12px 8px;gap:7px}
+  .tut-tab-t b{font-size:12px}
+  .tut-tab-t small{font-size:9.5px}
+  .tut-body{padding:8px 10px 9px}
+  .tut-pane{padding:9px 12px 10px;border-radius:13px}
+  .tut-pane-h{font-size:12.5px;margin-bottom:6px;padding-bottom:5px}
+  .tut-list li{font-size:12px;margin:4px 0;line-height:1.6}
+  .tut-foot{padding:7px 12px;gap:8px}
+  .tut-tip{font-size:10.5px}
+  .tut-prev,.tut-go{min-height:34px;padding:7px 14px;font-size:12px}
+  .tut-go{min-width:124px}
+}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 128 128" fill="none">
+        <defs>
+          <linearGradient id="pwMark" x1="16" y1="10" x2="112" y2="118" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#ffe4f3"/><stop offset=".42" stop-color="#ffa1d6"/><stop offset="1" stop-color="#d96fae"/>
+          </linearGradient>
+        </defs>
+        <g stroke="url(#pwMark)" stroke-linecap="round">
+          <path d="M64 64H27M64 64h37M64 64v37" stroke-width="10"/>
+          <circle cx="64" cy="64" r="39" stroke-width="11"/>
+        </g>
+        <path d="M30.6 48.4A37 37 0 0 1 48.4 30.6" stroke="#fff" stroke-opacity=".5" stroke-width="2.4" stroke-linecap="round"/>
+        <rect x="58.4" y="19.5" width="11.2" height="12.5" rx="5.6" fill="#fff4fb"/>
+        <circle cx="64" cy="64" r="15" fill="url(#pwMark)"/>
+        <circle cx="64" cy="64" r="15" stroke="#ffe0f1" stroke-opacity=".6" stroke-width="1.5"/>
+        <circle cx="64" cy="64" r="7.8" fill="#170b12"/>
+        <circle cx="64" cy="64" r="2.8" fill="#ffc4e4"/>
+      </svg>
+    </div>
+    <div class="bname">PHONE<b>WHEEL</b></div>
+    <div class="bsub">掌 舵 · 手 机 端</div>
+    <div class="btag">手机变方向盘 · 欧卡2 专用</div>
+  </div>
+
+  <div class="card">
+    <h1><i></i>连接电脑</h1>
+
+    <div id="status" class="status searching">
+      <span class="spin"></span><span id="statusText">正在搜索同一 Wi-Fi 下的电脑…</span>
+      <button class="retry" id="retry" type="button">重新搜索</button>
+    </div>
+
+    <div class="chips" id="chips"></div>
+
+    <div class="row">
+      <div class="field">
+        <label for="addr">电脑地址</label>
+        <input id="addr" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.1.10:8443">
+      </div>
+      <div class="field code">
+        <label for="code">配对码</label>
+        <input id="code" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="A1B2C3">
+      </div>
+    </div>
+
+    <div class="err" id="err"></div>
+
+    <button class="go" id="go" type="button">开 始 驾 驶</button>
+
+    <div class="hint">
+      电脑端 <b>Phonewheel.exe</b> 面板上能看到<b>配对码</b>，地址会自动填入。<br>
+      只需配对一次，以后打开 App 自动连接。
+    </div>
+  </div>
+</div>
+
+
+<!-- 首次启动自动弹出的使用教程（四步向导） -->
+<div id="tutOverlay" class="tut-overlay hidden">
+  <div class="tut-modal">
+    <div class="tut-head">
+      <div class="tut-title"><h2>使用教程</h2><span class="tut-sub">第一次使用？跟着 4 步走一遍就会了</span></div>
+      <button id="tutX" class="tut-x" type="button">关闭</button>
+    </div>
+    <div class="tut-layout">
+      <nav class="tut-nav" aria-label="教程步骤">
+        <button type="button" class="tut-tab on" data-step="0"><span class="tut-no">01</span><span class="tut-tab-t"><b>快速上手</b><small>启动顺序与配对</small></span></button>
+        <button type="button" class="tut-tab" data-step="1"><span class="tut-no">02</span><span class="tut-tab-t"><b>界面操作</b><small>每个控件怎么用</small></span></button>
+        <button type="button" class="tut-tab" data-step="2"><span class="tut-no">03</span><span class="tut-tab-t"><b>设置项说明</b><small>手感参数怎么调</small></span></button>
+        <button type="button" class="tut-tab" data-step="3"><span class="tut-no">04</span><span class="tut-tab-t"><b>注意事项</b><small>焦点、插件与存档</small></span></button>
+      </nav>
+      <div class="tut-body" id="tutBody">
+        <div class="tut-pane active" data-step="0">
+          <div class="tut-pane-h"><span class="tut-no">01</span>快速上手</div>
+          <ol class="tut-list">
+            <li>先在电脑上启动 <b>Phonewheel</b>，再打开<b>欧卡2</b>（虚拟手柄需在游戏启动前就位）。</li>
+            <li>手机与电脑连同一个 Wi-Fi，打开 App 配对（只需一次，之后自动连接）；横握手机进入驾驶界面。</li>
+            <li>手柄会自动切换为 Phonewheel 虚拟 Xbox 360 手柄，直接进游戏即可；退出本程序自动还原存档。</li>
+            <li>若某项功能在游戏里没反应：在欧卡2「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。</li>
+          </ol>
+        </div>
+        <div class="tut-pane" data-step="1">
+          <div class="tut-pane-h"><span class="tut-no">02</span>界面操作</div>
+          <ul class="tut-list two">
+            <li><b>转向</b>：左下角方向盘，手指按住绕圆心转；屏幕盘与欧卡2 方向盘 1:1 同角度（默认总角度 1080°），松手回正。</li>
+            <li><b>刹车 / 油门</b>：右下两列踏板，按住位置即开度，向上滑线性到 100%，松手归零。</li>
+            <li><b>换挡</b>：油门上方滑块，上 D / 中 N / 下 R（右 Shift 升档 / 右 Ctrl 降档）；打开软件默认 N 空挡，并与游戏内实际挡位自动同步。</li>
+            <li><b>定速巡航</b>：挡位左侧 － / ＋（Page Down / Page Up，长按连发）。</li>
+            <li><b>视野</b>：刹车与油门上方的触控板，按住往哪拖视线就往哪转（右摇杆绝对视角），松手按设定速度平滑回正。</li>
+            <li><b>仪表盘</b>：中央显示时速、转速、定速巡航、限速、油量续航；超过限速时时速表周围亮起红色呼吸光晕；欧卡2 不提供车道保持数据。</li>
+            <li><b>转向灯</b>：方向盘左右两侧为左转灯（LB）/ 右转灯（RB）。</li>
+            <li><b>方向盘上方快捷键</b>：与右侧「视野」对称的位置固定四个常用键——大灯 L、车道保持 Num0、喇叭 H（按住）、视角 9。</li>
+            <li><b>中央按键</b>：固定两行，为双闪 F、雨刷 P、手刹 空格（按住）、闪远光 J、爆闪灯 O、ACC C，以及自定义按键；默认最后两格空位可自定义名字和键盘按键。</li>
+            <li><b>按键顺序</b>：设置 → 功能按键 → 调整按键顺序，中央网格的空位、功能键、自定义按键都能前后移动，也可恢复默认顺序（方向盘上方四键位置固定）；小屏会自动收起次要按键，配置不丢失。</li>
+          </ul>
+        </div>
+        <div class="tut-pane" data-step="2">
+          <div class="tut-pane-h"><span class="tut-no">03</span>设置项说明</div>
+          <ul class="tut-list two">
+            <li><b>方向盘总角度</b>：左右打满的总度数，按欧卡2 转向设置调整。</li>
+            <li><b>转向死区 / 转向曲线</b>：死区越小越跟手；曲线 1.00 为线性。</li>
+            <li><b>踏板曲线</b>：1.00 为线性。</li>
+            <li><b>视野灵敏度</b>：越大拖一点转得越多。</li>
+            <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
+            <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
+          </ul>
+        </div>
+        <div class="tut-pane" data-step="3">
+          <div class="tut-pane-h"><span class="tut-no">04</span>注意事项</div>
+          <ul class="tut-list">
+            <li><b>键盘快捷键</b>：双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 换挡 / 定速巡航走欧卡2 默认键盘快捷键，游戏窗口需保持焦点；改过键位请改回默认。</li>
+            <li><b>仪表数据</b>：来自随附的 <code>scs-telemetry.dll</code>，程序会自动安装到游戏 <code>bin/win_x64/plugins/</code>，首次需重启一次欧卡2。</li>
+            <li><b>存档还原</b>：视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；键盘兼容模式下视野不可用。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="tut-foot">
+      <span class="tut-tip"><b id="tutStep">1</b> / 4 · 之后可在驾驶界面「设置 → 使用教程」再看</span>
+      <button id="tutPrev" class="tut-prev hidden" type="button">上一步</button>
+      <button id="tutNext" class="tut-go" type="button">下一步 →</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const addrEl = $('addr'), codeEl = $('code'), errEl = $('err'), goEl = $('go');
+  const statusEl = $('status'), statusText = $('statusText'), chipsEl = $('chips');
+  let found = [];
+  let trying = false;
+  let retryTimer = null;
+
+  const hasBridge = !!(window.PW && typeof window.PW.connect === 'function');
+
+  function setStatus(kind, text) {
+    statusEl.className = 'status' + (kind ? ' ' + kind : '');
+    statusText.textContent = text;
+  }
+
+  function setErr(msg) {
+    errEl.textContent = msg || '';
+  }
+
+  function stopTrying() {
+    trying = false;
+    goEl.disabled = false;
+    goEl.textContent = '开 始 驾 驶';
+    clearTimeout(retryTimer);
+  }
+
+  function renderChips() {
+    chipsEl.innerHTML = '';
+    found.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (i === 0 ? ' on' : '');
+      b.innerHTML = '';
+      const t = document.createElement('span');
+      t.textContent = (s.name || '电脑') + ' · ' + s.ip + ':' + s.https_port;
+      b.appendChild(t);
+      const sm = document.createElement('small');
+      sm.textContent = '点一下填入地址';
+      b.appendChild(sm);
+      b.addEventListener('click', () => {
+        addrEl.value = s.ip + ':' + s.https_port;
+        chipsEl.querySelectorAll('.chip').forEach((c) => c.classList.remove('on'));
+        b.classList.add('on');
+        setErr('');
+        codeEl.focus();
+      });
+      chipsEl.appendChild(b);
+    });
+  }
+
+  function discover() {
+    if (!hasBridge) return;
+    setStatus('searching', '正在搜索同一 Wi-Fi 下的电脑…');
+    clearTimeout(retryTimer);
+    try { window.PW.discover(); } catch (_) {}
+  }
+
+  window.onPwDiscovered = (arr) => {
+    found = Array.isArray(arr) ? arr : [];
+    if (found.length) {
+      setStatus('ok', '已发现 ' + found.length + ' 台电脑，已自动填入地址');
+      renderChips();
+      if (!addrEl.value.trim()) {
+        addrEl.value = found[0].ip + ':' + found[0].https_port;
+      }
+    } else {
+      setStatus('bad', '没搜到电脑：确认电脑端已启动、手机与电脑在同一 Wi-Fi');
+      renderChips();
+      retryTimer = setTimeout(() => { if (!found.length) discover(); }, 3500);
+    }
+  };
+
+  window.onPwError = (msg) => {
+    stopTrying();
+    setErr(msg || '连接失败，请检查地址和配对码');
+  };
+
+  function submit() {
+    if (!hasBridge) { setErr('请在 Phonewheel App 中打开'); return; }
+    const addr = addrEl.value.trim();
+    const code = codeEl.value.trim().toUpperCase();
+    if (!addr) { setErr('请填写电脑地址（点上方搜到的电脑可自动填入）'); addrEl.focus(); return; }
+    if (!/^[A-Z0-9]{4,12}$/.test(code)) { setErr('请输入电脑端面板上显示的配对码'); codeEl.focus(); return; }
+    setErr('');
+    trying = true;
+    goEl.disabled = true;
+    goEl.textContent = '正 在 连 接…';
+    try { window.PW.connect(addr, code); } catch (_) { stopTrying(); setErr('连接失败，请重试'); }
+    // 如果 4 秒后页面还没跳走，说明可能被拦截/失败，恢复按钮
+    setTimeout(() => { if (trying) { stopTrying(); setErr('连接超时，请确认电脑端已启动且在同一 Wi-Fi'); } }, 4500);
+  }
+
+  codeEl.addEventListener('input', () => {
+    const v = codeEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (v !== codeEl.value) codeEl.value = v;
+  });
+  addrEl.addEventListener('input', () => { setErr(''); });
+  codeEl.addEventListener('input', () => { setErr(''); });
+  [addrEl, codeEl].forEach((el) => {
+    el.addEventListener('focus', () => {
+      setTimeout(() => { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} }, 250);
+    });
+  });
+  [addrEl, codeEl].forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); }));
+  goEl.addEventListener('click', submit);
+  $('retry').addEventListener('click', (e) => { e.stopPropagation(); discover(); });
+
+  // 首次安装 / 首次打开：自动弹出使用教程（关掉后记住；原生标记跨配对页与驾驶页共享）
+  const TUT_KEY = 'pw.tut.setup.seen.v1';
+  function tutSeen() {
+    try { if (localStorage.getItem(TUT_KEY) === '1') return true; } catch (_) {}
+    if (hasBridge && typeof window.PW.tutorialSeen === 'function') {
+      try { if (window.PW.tutorialSeen()) return true; } catch (_) {}
+    }
+    return false;
+  }
+  function closeTutorial() {
+    const ov = $('tutOverlay');
+    if (ov) ov.classList.add('hidden');
+    try { localStorage.setItem(TUT_KEY, '1'); } catch (_) {}
+    if (hasBridge && typeof window.PW.markTutorialSeen === 'function') {
+      try { window.PW.markTutorialSeen(); } catch (_) {}
+    }
+  }
+  const tutOv = $('tutOverlay');
+  let tutStep = 0;
+  const TUT_STEPS = 4;
+  function renderTut() {
+    document.querySelectorAll('#tutOverlay .tut-tab').forEach((b) => b.classList.toggle('on', +b.dataset.step === tutStep));
+    document.querySelectorAll('#tutOverlay .tut-pane').forEach((p) => p.classList.toggle('active', +p.dataset.step === tutStep));
+    const body = $('tutBody');
+    if (body) body.scrollTop = 0;
+    const st = $('tutStep');
+    if (st) st.textContent = String(tutStep + 1);
+    const prev = $('tutPrev'), next = $('tutNext');
+    if (prev) prev.classList.toggle('hidden', tutStep === 0);
+    if (next) next.textContent = tutStep === TUT_STEPS - 1 ? '我知道了，开始配对' : '下一步 →';
+  }
+  function tutGo(step) {
+    tutStep = Math.max(0, Math.min(TUT_STEPS - 1, step));
+    renderTut();
+  }
+  if (tutOv && !tutSeen()) { tutOv.classList.remove('hidden'); renderTut(); }
+  const tutX = $('tutX'), tutPrev = $('tutPrev'), tutNext = $('tutNext');
+  if (tutX) tutX.addEventListener('click', closeTutorial);
+  if (tutPrev) tutPrev.addEventListener('click', () => tutGo(tutStep - 1));
+  if (tutNext) tutNext.addEventListener('click', () => {
+    if (tutStep < TUT_STEPS - 1) tutGo(tutStep + 1);
+    else closeTutorial();
+  });
+  document.querySelectorAll('#tutOverlay .tut-tab').forEach((b) => {
+    b.addEventListener('click', () => tutGo(+b.dataset.step));
+  });
+  if (tutOv) tutOv.addEventListener('click', (e) => { if (e.target === tutOv) closeTutorial(); });
+
+  if (!hasBridge) {
+    setStatus('bad', '请在 Phonewheel App 中使用（当前像在普通浏览器里打开）');
+  } else {
+    setStatus('searching', '正在搜索同一 Wi-Fi 下的电脑…');
+    discover();
+  }
+})();
+</script>
+</body>
+</html>
