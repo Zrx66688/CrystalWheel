@@ -109,6 +109,7 @@
             <span class="blink" id="blinkR">▶</span>
             <span class="sub-sep">·</span>
             <span id="dashOdo">-- km</span>
+            <span class="ratio-tag hidden" id="ratioTag"></span>
           </div>
         </div>
       </div>
@@ -239,6 +240,11 @@
         <label><span>转向曲线</span><span class="val"><b id="curveVal">1.00</b></span></label>
         <input type="range" id="curve" min="0.5" max="2" step="0.05" value="1">
       </div>
+      <label class="check"><span>可变转向比（高速更稳）</span><input type="checkbox" id="varRatio" checked></label>
+      <div class="slider-row" id="varMaxRow">
+        <label><span>高速最大转向比</span><span class="val"><b id="varMaxVal">1.60</b>×</span></label>
+        <input type="range" id="varMax" min="1" max="2.5" step="0.05" value="1.6">
+      </div>
       <label class="check"><span>松手自动回正</span><input type="checkbox" id="autoCenter" checked></label>
     </div>
     </div>
@@ -358,7 +364,7 @@
         <div class="tut-pane-h"><span class="tut-no">03</span>设置项说明</div>
         <ul class="tut-list two">
           <li><b>方向盘总角度</b>：左右打满的总度数，按欧卡2 转向设置调整。</li>
-          <li><b>转向死区 / 转向曲线</b>：死区越小越跟手；曲线 1.00 为线性。</li>
+          <li><b>转向死区 / 曲线 / 可变转向比</b>：死区越小越跟手；曲线 1.00 为线性；可变转向比在 30 km/h 以下保持 1.00×，高速平滑升到设定倍率（同样转角输出更小、更稳），仪表旁实时显示倍率。</li>
           <li><b>踏板曲线</b>：1.00 为线性。</li>
           <li><b>视野灵敏度</b>：越大拖一点转得越多。</li>
           <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>

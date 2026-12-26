@@ -186,6 +186,8 @@ function defaultCfg() {
 
 const DEFAULT_CFG = {
   preset: 'truck', lock: 1080, deadzone: 0, curve: 1.0, pedalCurve: 1.0, autoCenter: true,
+  // 可变转向比：低速 1.0 保持 1:1 线性，高速平滑升到 varMax（转向比越大，同样转角输出越小、越稳）
+  varRatio: true, varMax: 1.6,
   accent: '#ffa1d6', accent2: '#c3b1ff', theme: 'sakura', gear: 'N', gearInit: true,
   // 视野操控（右上方触控板）
   lookSens: 1.4, lookBack: 1, lookFlipX: false, lookFlipY: false,
@@ -223,6 +225,8 @@ function loadCfg() {
       c.deadzone = clamp(+c.deadzone || 0, 0, 12);
       c.curve = clamp(+c.curve || 1, 0.5, 2);
       c.pedalCurve = clamp(+c.pedalCurve || 1, 0.6, 2);
+      c.varRatio = c.varRatio !== false;
+      c.varMax = clamp(+c.varMax || 1.6, 1, 2.5);
       c.autoCenter = c.autoCenter !== false;
       c.lookSens = clamp(+c.lookSens || 1.4, 0.4, 3);
       c.lookBack = clamp(+c.lookBack || 1, 0.2, 8);
@@ -327,8 +331,19 @@ let lookRet = null;             // 回正动画 {x0, y0, t0, dur}；null = 未�
 let serverMode = 'pad';         // 服务端输出模式：pad（虚拟手柄）/ keyboard（兼容模式）
 // 遥测（服务端推来的车辆仪表数据）
 let tele = { state: 'off' };
+// 可变转向比：当前生效比值，1.0 = 严格 1:1 线性
+let steerRatio = 1;
+const VAR_START_SPD = 30;   // km/h：低于此速度保持 1.0
+const VAR_FULL_SPD = 90;    // km/h：达到此速度升至设定上限
 
 /* ================= 转向计算 ================= */
+function targetSteerRatio() {
+  if (!cfg.varRatio || tele.state !== 'ok') return 1;
+  const max = clamp(+cfg.varMax || 1, 1, 2.5);
+  if (max <= 1) return 1;
+  const k = clamp(((+tele.speed || 0) - VAR_START_SPD) / (VAR_FULL_SPD - VAR_START_SPD), 0, 1);
+  return 1 + (max - 1) * (k * k * (3 - 2 * k));  // smoothstep 平滑过渡
+}
 function shape(n) {
   n = clamp(n, -1, 1);
   const dz = clamp(cfg.deadzone / 100, 0, 0.35);
@@ -340,7 +355,7 @@ function shape(n) {
 }
 function computeSteer() {
   const half = (cfg.lock || 1080) / 2;
-  return shape(clamp(wheelAngle, -half, half) / half);
+  return shape(clamp(wheelAngle, -half, half) / half) / steerRatio;
 }
 function applyPedal(v) {
   return Math.pow(clamp(v, 0, 1), cfg.pedalCurve);
@@ -651,7 +666,7 @@ function updateSpeedGauge(v, ok) {
 const tui = {
   spd: null, gear: null, odo: null, rpm: null, rpmPct: null, blink: null,
   cruise: null, cruiseOn: null, limit: null, limitWarn: null, over: null, fuel: null, range: null, fuelWarn: null,
-  state: null, title: null, gaugeV: null,
+  state: null, title: null, gaugeV: null, ratio: null,
 };
 function fmtInt(n) {
   const s = String(Math.round(Math.abs(+n || 0)));
@@ -667,6 +682,13 @@ function renderTelemetry() {
     const el = $('spdNum');
     if (el) el.textContent = ok ? String(spd) : '--';
     updateSpeedGauge(spd, ok);
+  }
+  // 可变转向比：仅在高速生效时显示当前比例
+  const ratioTxt = cfg.varRatio && ok && steerRatio > 1.01 ? steerRatio.toFixed(2) + '×' : '';
+  if (tui.ratio !== ratioTxt) {
+    tui.ratio = ratioTxt;
+    const el = $('ratioTag');
+    if (el) { el.textContent = ratioTxt; el.classList.toggle('hidden', !ratioTxt); }
   }
   // 游戏挡位
   let gtxt = '--';
@@ -1628,6 +1650,11 @@ function frame(now) {
     wheelAngle += (0 - wheelAngle) * (1 - Math.pow(0.5, dt / 70));
     if (Math.abs(wheelAngle) < 0.05) wheelAngle = 0;
   }
+  // 可变转向比随车速平滑变化（约 0.18s 时间常数，避免速度跳变时手感突兀）
+  const ratioTarget = targetSteerRatio();
+  steerRatio += (ratioTarget - steerRatio) * (1 - Math.pow(0.5, dt / 180));
+  if (Math.abs(steerRatio - ratioTarget) < 0.002) steerRatio = ratioTarget;
+
   steerTarget = computeSteer();
   // 直接跟随屏幕方向盘转角：手机端松手回正时 wheelAngle 本身已平滑回弹，这里不再叠加延迟
   steerDisp = steerTarget;
@@ -1717,6 +1744,10 @@ function syncSettingsUI() {
   $('curveVal').textContent = (+cfg.curve).toFixed(2);
   $('pedalCurve').value = cfg.pedalCurve;
   $('pedalCurveVal').textContent = (+cfg.pedalCurve).toFixed(2);
+  $('varRatio').checked = !!cfg.varRatio;
+  $('varMax').value = cfg.varMax;
+  $('varMaxVal').textContent = (+cfg.varMax).toFixed(2);
+  $('varMaxRow').classList.toggle('off', !cfg.varRatio);
   $('autoCenter').checked = !!cfg.autoCenter;
   $('lookSens').value = cfg.lookSens;
   $('lookSensVal').textContent = (+cfg.lookSens).toFixed(1);
@@ -1881,6 +1912,18 @@ function bindSettings() {
 
   $('autoCenter').addEventListener('change', (e) => {
     cfg.autoCenter = e.target.checked;
+    saveCfg();
+    syncSettingsUI();
+  });
+
+  // 可变转向比（全局设置，不随预设重置）
+  $('varRatio').addEventListener('change', (e) => {
+    cfg.varRatio = e.target.checked;
+    saveCfg();
+    syncSettingsUI();
+  });
+  $('varMax').addEventListener('input', (e) => {
+    cfg.varMax = +e.target.value;
     saveCfg();
     syncSettingsUI();
   });

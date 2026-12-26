@@ -417,6 +417,11 @@ button{font-family:inherit}
 .blink{font-size:.92em;color:var(--disabled);transition:color .1s, text-shadow .1s}
 .blink.on{color:var(--pink);text-shadow:0 0 10px var(--pink)}
 .sub-sep{opacity:.45}
+.ratio-tag{
+  padding:1px 6px;border-radius:7px;border:1px solid rgb(var(--pink-rgb) / .42);
+  background:rgb(var(--pink-rgb) / .12);color:var(--pink);font-weight:700;
+  font-family:Consolas,monospace;font-size:1em;
+}
 
 /* 转速条 */
 .rpm-row{flex:none;display:flex;align-items:center;gap:7px;height:clamp(15px,3.1vh,21px);margin-top:clamp(0px,.2vh,2px);position:relative;z-index:2}
@@ -640,6 +645,7 @@ button{font-family:inherit}
 
 .slider-row{margin-bottom:5px}
 .slider-row:last-child{margin-bottom:0}
+#varMaxRow.off{opacity:.4;pointer-events:none}
 .slider-row label{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;color:var(--text2);margin-bottom:2px;font-weight:600}
 .slider-row .val{
   flex:none;display:inline-flex;align-items:baseline;justify-content:center;gap:1px;
