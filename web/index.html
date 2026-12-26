@@ -35,20 +35,8 @@
   <main class="stage">
     <!-- 左下：方向盘上方四键（大灯/车道保持/喇叭/视角，与右侧视野板左右对称）+ 虚拟方向盘（左右两侧固定左/右转向灯） -->
     <section class="steer-col">
-      <div class="wheel-keys" id="wheelKeys">
-        <button type="button" class="act" data-key="headlight" data-mode="pulse" aria-label="大灯" title="大灯（随游戏同步 关/示宽/近光/远光）">
-          <span class="act-ico">☀</span><span class="act-txt">大灯</span><span class="act-stage"></span><span class="act-key" data-k="headlight">L</span>
-        </button>
-        <button type="button" class="act" data-key="lanekeep" data-mode="pulse" aria-label="车道保持" title="车道保持">
-          <span class="act-ico">⊣</span><span class="act-txt">车道保持</span><span class="act-key" data-k="lanekeep">Num0</span>
-        </button>
-        <button type="button" class="act" data-key="horn" data-mode="hold" aria-label="喇叭" title="喇叭（按住）">
-          <span class="act-ico">◉</span><span class="act-txt">喇叭</span><span class="act-key" data-k="horn">H</span>
-        </button>
-        <button type="button" class="act" data-key="camera" data-mode="pulse" aria-label="视角" title="视角">
-          <span class="act-ico">◎</span><span class="act-txt">视角</span><span class="act-key" data-k="camera">9</span>
-        </button>
-      </div>
+      <!-- 方向盘正上方四键：由 app.js 按 cfg.wheelKeys 动态渲染，可在「调整按键顺序」里与中央按键拖放互换 -->
+      <div class="wheel-keys" id="wheelKeys"></div>
       <div class="wheel-wrap">
         <button type="button" class="turn-btn left" data-btn="lb" data-mode="pulse" aria-label="左转灯" title="左转灯（虚拟手柄 LB）"><span class="turn-ico">◀</span><span class="turn-txt">左转灯</span></button>
         <div class="wheel" id="wheel" aria-label="虚拟方向盘">
@@ -363,8 +351,8 @@
           <li><b>仪表盘</b>：中央显示时速、转速、定速巡航、限速、油量续航；超过限速时时速表周围亮起红色呼吸光晕；欧卡2 不提供车道保持数据。</li>
           <li><b>按键状态同步</b>：双闪、左右转向灯、手刹、爆闪灯、ACC 巡航、大灯与雨刷会随游戏内实际状态高亮；大灯区分「示宽 / 近光 / 远光」，雨刷区分「间歇 / 慢 / 中 / 快」，不同档位用不同高亮与角标显示；喇叭、视角、闪远光、车道保持等游戏不提供状态的功能仅在按住时点亮。</li>
           <li><b>转向灯</b>：方向盘左侧「左转灯」（LB）/ 右侧「右转灯」（RB）。</li>
-          <li><b>方向盘上方快捷键</b>：与右侧「视野」对称的位置固定四个常用键——大灯 L、车道保持 Num0、喇叭 H（按住）、视角 9。</li>
-          <li><b>功能按键</b>：中央仪表下方固定两行，为双闪、雨刷、手刹、短亮远光、爆闪灯、ACC 巡航，以及可添加的文字按键；默认最后两格是「空位」，可自定义名字和键盘按键。</li>
+          <li><b>方向盘上方快捷键</b>：与右侧「视野」对称的 2×2 四键，默认大灯 L、车道保持 Num0、喇叭 H（按住）、视角 9；可在「调整按键顺序」里与中央按键拖放互换。</li>
+          <li><b>功能按键</b>：中央仪表下方两行，默认双闪、雨刷、手刹、短亮远光、爆闪灯、ACC 巡航，以及最后两格「空位」（可自定义名字和键盘按键）；另有挂车连接 T、交互 Enter、点火熄火 E、世界地图 M 等备选按键，可在换位模式拖入界面。</li>
         </ul>
       </div>
       <div class="tut-pane" data-step="2">
@@ -377,13 +365,13 @@
           <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
           <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
           <li><b>按键映射</b>：设置 → 功能按键，可把每个功能改成任意键盘键（字母 / 数字 / 方向键 / F1–F12 / 小键盘等）；主界面两个空位可自定义名字和按键；也可添加自定义文字按键（点按或按住）。</li>
-          <li><b>按键顺序</b>：设置 → 功能按键 → 调整按键顺序，可自由排列中央网格里的每一个按键（空位、功能键与自定义按键都支持，点 ‹ › 前后移动）；方向盘上方四键位置固定；小屏设备会自动收起次要按键，配置不会丢失。</li>
+          <li><b>按键位置</b>：设置 → 功能按键 → 调整按键顺序，回到主界面后按住任意按键滑到另一个按键上即可交换位置（方向盘上方四键与中央按键互通），也可从「备选按键」拖入挂车连接、交互等；小屏设备会自动收起次要按键，配置不会丢失。</li>
         </ul>
       </div>
       <div class="tut-pane" data-step="3">
         <div class="tut-pane-h"><span class="tut-no">04</span>注意事项</div>
         <ul class="tut-list">
-          <li><b>键盘快捷键</b>：双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 大灯 / 闪远光 / 爆闪灯 / 车道保持 / ACC / 换挡 / 定速巡航走欧卡2 默认键盘快捷键，游戏窗口需保持焦点；键位不同可在设置 → 功能按键里改成你游戏里的实际按键，空位与自定义按键也会按你设置的键发送。</li>
+          <li><b>键盘快捷键</b>：双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 大灯 / 闪远光 / 爆闪灯 / 车道保持 / ACC / 挂车连接 T / 交互 Enter / 点火熄火 E / 世界地图 M / 换挡 / 定速巡航走欧卡2 默认键盘快捷键，游戏窗口需保持焦点；键位不同可在设置 → 功能按键里改成你游戏里的实际按键，空位与自定义按键也会按你设置的键发送。</li>
           <li><b>仪表数据</b>：来自随附的 <code>scs-telemetry.dll</code>，程序会自动安装到游戏 <code>bin/win_x64/plugins/</code>，首次需重启一次欧卡2。</li>
           <li><b>存档还原</b>：视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；键盘兼容模式下视野不可用。</li>
         </ul>
@@ -416,9 +404,8 @@
         <button id="addCustom" type="button" class="add-custom-btn">＋ 添加自定义按键</button>
       </div>
       <div class="keys-col keys-tip-col">
-        <div class="keys-col-h"><span>按键顺序</span><small>主界面上的按钮可自由排列</small></div>
-        <div class="keys-tip">默认两个空位排在最末。点下方「调整按键顺序」可自由排列中央网格里的每一个按键（方向盘上方四键位置固定）；小屏设备会自动收起次要按键（已配置空位与自定义按键保留）。</div>
-        <div class="op-preview" id="orderPreview"></div>
+        <div class="keys-col-h"><span>按键位置</span><small>像手机 App 一样拖动换位</small></div>
+        <div class="keys-tip">点下方「调整按键顺序」回到主界面，按住任意按键滑动到另一个按键上即可交换位置；方向盘上方四键与中央按键可互相拖放。点「备选按键」还能把挂车连接、交互、世界地图等加入界面；小屏设备会自动收起次要按键（已配置空位与自定义按键保留）。</div>
       </div>
     </div>
   </div>
@@ -442,17 +429,30 @@
   </div>
 </div>
 
-<!-- 主界面按键顺序调整 -->
-<div id="orderPicker" class="kp-overlay hidden">
-  <div class="kp-box op-box">
-    <div class="kp-head">
-      <div class="kp-title"><b>调整按键顺序</b><span>点 ‹ › 前后移动 · 中央网格的空位、功能键与自定义按键（方向盘上方四键固定）</span></div>
-      <div class="kp-head-r">
-        <button id="opReset" class="head-btn" type="button">恢复默认顺序</button>
-        <button id="opClose" class="sheet-close" type="button">完成</button>
-      </div>
+<!-- 主界面按键拖放换位模式 -->
+<div id="editBar" class="edit-bar hidden">
+  <div class="edit-tip"><b>按键布局调整</b><span>拖动任意按键到另一个按键上交换位置 · 方向盘上方与中央互通</span></div>
+  <div class="edit-actions">
+    <button id="editTrayBtn" type="button" class="head-btn">备选按键</button>
+    <button id="editResetBtn" type="button" class="head-btn">恢复默认</button>
+    <button id="editDoneBtn" type="button" class="primary-btn small">完成</button>
+  </div>
+</div>
+<div id="optionalTray" class="opt-tray hidden">
+  <div class="opt-tray-h">
+    <span>备选按键</span>
+    <button id="addCandBtn" type="button" class="opt-add">＋ 新增</button>
+  </div>
+  <div class="opt-tray-sub">拖到任意按键上替换，或点选后再点目标按键</div>
+  <div class="opt-tray-list" id="optTrayList"></div>
+  <div class="cand-form hidden" id="candForm">
+    <input type="text" id="candName" maxlength="8" placeholder="按键名字（最多 8 字）">
+    <div class="cand-form-row">
+      <button type="button" id="candKeyBtn" class="key-pill">KeyQ</button>
+      <label class="cand-hold"><input type="checkbox" id="candHold">按住</label>
+      <button type="button" id="candSaveBtn" class="primary-btn small">添加</button>
+      <button type="button" id="candCancelBtn" class="ghost-btn small">取消</button>
     </div>
-    <div class="op-list" id="opList"></div>
   </div>
 </div>
 

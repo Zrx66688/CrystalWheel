@@ -66,6 +66,8 @@ function defKey(id, label, short, group) { KEY_DEFS[id] = { id, label, short: sh
 const DEFAULT_KEYMAP = {
   hazard: 'KeyF', wipers: 'KeyP', horn: 'KeyH', parking: 'Space', camera: 'Digit9',
   headlight: 'KeyL', flash: 'KeyJ', beacon: 'KeyO', lanekeep: 'Numpad0', acc: 'KeyC',
+  trailer: 'KeyT', interact: 'Enter', engine: 'KeyE', map: 'KeyM',
+  airhorn: 'KeyN', diff: 'KeyV', axle: 'KeyU', dashinfo: 'KeyI',
   cruiseup: 'PageUp', cruisedown: 'PageDown', gearup: 'ShiftRight', geardown: 'ControlRight',
 };
 const KEYMAP_ROWS = [
@@ -73,6 +75,10 @@ const KEYMAP_ROWS = [
   { id: 'parking', name: '手刹（按住）' }, { id: 'camera', name: '视角切换' },
   { id: 'headlight', name: '大灯 / 灯光模式' }, { id: 'flash', name: '短亮远光（闪灯）' }, { id: 'beacon', name: '爆闪灯' },
   { id: 'lanekeep', name: '车道保持' }, { id: 'acc', name: 'ACC 巡航（定速开关）' },
+  { id: 'trailer', name: '挂车连接 / 分离' }, { id: 'interact', name: '交互（休息 / 确认）' },
+  { id: 'engine', name: '点火 / 熄火' }, { id: 'map', name: '世界地图' },
+  { id: 'airhorn', name: '气喇叭（按住）' }, { id: 'diff', name: '差速锁' },
+  { id: 'axle', name: '升降车轴' }, { id: 'dashinfo', name: '仪表显示模式' },
   { id: 'cruiseup', name: '定速巡航 ＋ 加速' }, { id: 'cruisedown', name: '定速巡航 － 减速' },
   { id: 'gearup', name: '升档（换挡滑块）' }, { id: 'geardown', name: '降档（换挡滑块）' },
 ];
@@ -90,16 +96,26 @@ const BUILTIN_ACTIONS = [
   { id: 'beacon', ico: '✸', label: '爆闪灯', mode: 'pulse' },
   { id: 'lanekeep', ico: '⊣', label: '车道保持', mode: 'pulse' },
   { id: 'acc', ico: 'A', label: 'ACC巡航', mode: 'pulse' },
+  // 备选按键：默认不占主界面，可在「调整按键顺序」的备选栏里拖入替换任意按键
+  { id: 'trailer', ico: '⛓', label: '挂车连接', mode: 'pulse' },
+  { id: 'interact', ico: '↵', label: '交互', mode: 'pulse' },
+  { id: 'engine', ico: '⚡', label: '点火熄火', mode: 'pulse' },
+  { id: 'map', ico: '▦', label: '世界地图', mode: 'pulse' },
+  { id: 'airhorn', ico: '◈', label: '气喇叭', mode: 'hold' },
+  { id: 'diff', ico: '⊞', label: '差速锁', mode: 'pulse' },
+  { id: 'axle', ico: '⇅', label: '升降车轴', mode: 'pulse' },
+  { id: 'dashinfo', ico: '▤', label: '仪表信息', mode: 'pulse' },
 ];
 // 左右转向灯固定在方向盘左右两侧（虚拟手柄 LB / RB）
-// 方向盘正上方与右侧「视野」对称的位置固定四个常用键（大灯 / 车道保持 / 喇叭 / 视角）
+// 方向盘正上方四键默认布局（与右侧「视野」对称），换位模式下可与中央按键任意互换
 const WHEEL_KEYS = ['headlight', 'lanekeep', 'horn', 'camera'];
-// 主界面中央按键网格：6 个内置功能键 + 自定义按键 + 2 个自定义空位（默认排在最末），固定两行，顺序可在 设置 → 功能按键 → 调整按键顺序 里自由排列
+const WHEEL_SLOTS = WHEEL_KEYS.length;
+// 主界面中央按键网格：默认 6 个内置键 + 2 个自定义空位（默认排在最末），固定两行；拖动换位时可跨区互换
 const SLOT_IDS = ['slot1', 'slot2'];
 const ACTION_ORDER_DEFAULT = ['hazard', 'wipers', 'parking', 'flash', 'beacon', 'acc', 'slot1', 'slot2'];
 const ACTION_ORDER_LEGACY = ['slot1', 'slot2', 'hazard', 'wipers', 'horn', 'parking', 'camera', 'headlight', 'flash', 'beacon', 'lanekeep', 'acc'];
 // 小屏自动收起次要按键（优先收起这些，已配置的空位与自定义按键不收起）
-const SLIM_HIDE_ORDER = ['flash', 'beacon', 'acc', 'parking', 'wipers', 'hazard'];
+const SLIM_HIDE_ORDER = ['flash', 'beacon', 'acc', 'parking', 'wipers', 'hazard', 'dashinfo', 'axle', 'diff', 'map', 'airhorn', 'interact', 'engine', 'trailer'];
 const ACTION_RE = /^[a-z][a-z0-9_]{1,23}$/;
 const MAX_CUSTOM = 8;
 function validKeyId(k) { return typeof k === 'string' && !!KEY_DEFS[k]; }
@@ -138,6 +154,7 @@ function normalizeKeymap(raw, custom) {
     }
   }
   const allowed = new Set(Object.keys(DEFAULT_KEYMAP).concat(custom.map((c) => c.id), SLOT_IDS));
+  // 用户新增的备选按键键位保存在 cfg.candidates 里，不进 keymap
   for (const a of Object.keys(km)) {
     if (!allowed.has(a)) delete km[a];
   }
@@ -158,29 +175,75 @@ function defaultActionOrder(custom) {
   const base = ACTION_ORDER_DEFAULT.filter((id) => SLOT_IDS.indexOf(id) < 0);
   return base.concat((custom || []).map((c) => c.id), SLOT_IDS.slice());
 }
-function normalizeActionOrder(raw, custom) {
+function normalizeCandidates(raw) {
+  const out = [];
+  const seen = {};
+  if (!Array.isArray(raw)) return out;
+  for (const it of raw) {
+    if (!it || typeof it !== 'object') continue;
+    const id = String(it.id || '');
+    if (!/^b[0-9a-z_]{1,12}$/.test(id) || seen[id]) continue;
+    seen[id] = 1;
+    const label = String(it.label || '').trim().slice(0, 8) || '备选';
+    const key = validKeyId(it.key) ? it.key : 'KeyQ';
+    out.push({ id, label, key, mode: it.mode === 'hold' ? 'hold' : 'pulse' });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+function placeableIdSet(custom, candidates) {
+  return new Set(BUILTIN_ACTIONS.filter((a) => !a.btn).map((a) => a.id)
+    .concat(SLOT_IDS, (custom || []).map((c) => c.id), (candidates || []).map((c) => c.id)));
+}
+function normalizeWheelKeys(raw, custom, candidates) {
+  const valid = placeableIdSet(custom, candidates);
+  const out = [];
+  if (Array.isArray(raw)) {
+    for (const id of raw) {
+      if (typeof id !== 'string' || !valid.has(id) || out.indexOf(id) >= 0) continue;
+      out.push(id);
+      if (out.length >= WHEEL_SLOTS) break;
+    }
+  }
+  for (const id of WHEEL_KEYS) {
+    if (out.length >= WHEEL_SLOTS) break;
+    if (out.indexOf(id) < 0) out.push(id);
+  }
+  while (out.length < WHEEL_SLOTS) {
+    const pick = Array.from(valid).find((id) => out.indexOf(id) < 0);
+    if (!pick) break;
+    out.push(pick);
+  }
+  return out;
+}
+function normalizeActionOrder(raw, custom, wheelKeys, candidates) {
   // 旧版默认顺序把两个空位放在最前：自动迁移到「空位在最末」，玩家手动调过的顺序不动
   if (Array.isArray(raw) && raw.slice(0, ACTION_ORDER_LEGACY.length).join(',') === ACTION_ORDER_LEGACY.join(',')) {
     raw = ACTION_ORDER_LEGACY.slice(2).concat(raw.slice(ACTION_ORDER_LEGACY.length), ['slot1', 'slot2']);
   }
-  const valid = new Set(defaultActionOrder(custom));
+  const valid = placeableIdSet(custom, candidates);
+  const wheel = new Set(wheelKeys || WHEEL_KEYS);
   const out = [];
   if (Array.isArray(raw)) {
     for (const id of raw) {
-      // 这四个键已固定在方向盘正上方，旧版中央网格配置迁移时自动移除
-      if (WHEEL_KEYS.indexOf(id) >= 0) continue;
-      if (typeof id !== 'string' || !valid.has(id) || out.indexOf(id) >= 0) continue;
+      if (typeof id !== 'string' || !valid.has(id) || out.indexOf(id) >= 0 || wheel.has(id)) continue;
       out.push(id);
     }
   }
-  // 缺失的按键（新版本新增 / 新添加的自定义按键）按默认顺序补到末尾；空位始终排在最末
-  for (const id of defaultActionOrder(custom)) if (out.indexOf(id) < 0) out.push(id);
+  // 新配置：补齐默认按键；旧配置（已有 wheelKeys/actionOrder）：只补新增自定义键和空位，不把用户挪到方向盘上的键塞回来
+  const isLegacy = !Array.isArray(wheelKeys);
+  if (isLegacy) {
+    for (const id of defaultActionOrder(custom)) if (out.indexOf(id) < 0 && !wheel.has(id)) out.push(id);
+  } else {
+    for (const c of (custom || [])) if (out.indexOf(c.id) < 0 && !wheel.has(c.id)) out.push(c.id);
+    for (const sid of SLOT_IDS) if (out.indexOf(sid) < 0 && !wheel.has(sid)) out.push(sid);
+  }
   return out;
 }
 function defaultCfg() {
   return Object.assign({}, DEFAULT_CFG, {
-    keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], slotLabels: ['', ''],
-    actionOrder: defaultActionOrder([])
+    keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], candidates: [], slotLabels: ['', ''],
+    wheelKeys: WHEEL_KEYS.slice(), actionOrder: defaultActionOrder([])
   });
 }
 
@@ -192,9 +255,9 @@ const DEFAULT_CFG = {
   // 视野操控（右上方触控板 + 可选手机陀螺仪）
   lookSens: 1.4, lookBack: 1, lookFlipX: false, lookFlipY: false,
   gyroLook: false, gyroSens: 1.0,
-  // 功能按键映射（动作 id → 键盘键 id）、自定义按键、主界面两个空位的名字、主界面按键顺序
-  keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], slotLabels: ['', ''],
-  actionOrder: ACTION_ORDER_DEFAULT.slice()
+  // 功能按键映射（动作 id → 键盘键 id）、自定义按键、用户新增备选按键、空位名字、方向盘上方与中央按键布局
+  keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], candidates: [], slotLabels: ['', ''],
+  wheelKeys: WHEEL_KEYS.slice(), actionOrder: ACTION_ORDER_DEFAULT.slice()
 };
 const CFG_KEY = 'pw.cfg.v5';
 const PAIR_KEY = 'pw.pair';
@@ -242,10 +305,11 @@ function loadCfg() {
       if (!o.gearInit) { c.gear = 'N'; c.gearInit = true; cfgMigrated = true; }
       if (GEAR_ORDER.indexOf(c.gear) < 0) c.gear = 'N';
       c.custom = normalizeCustom(o.custom);
+      c.candidates = normalizeCandidates(o.candidates);
       c.slotLabels = normalizeSlotLabels(o.slotLabels);
       c.keymap = normalizeKeymap(o.keymap, c.custom);
-      delete c.wheelKeys;
-      c.actionOrder = normalizeActionOrder(o.actionOrder, c.custom);
+      c.wheelKeys = normalizeWheelKeys(o.wheelKeys, c.custom, c.candidates);
+      c.actionOrder = normalizeActionOrder(o.actionOrder, c.custom, o.wheelKeys ? c.wheelKeys : null, c.candidates);
       return c;
     }
   } catch (_) {}
@@ -1067,7 +1131,11 @@ function setupGear() {
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
-function actionKeyId(a) { return cfg.keymap[a] || DEFAULT_KEYMAP[a] || ''; }
+function actionKeyId(a) {
+  const cand = candidateById(a);
+  if (cand) return cand.key;
+  return cfg.keymap[a] || DEFAULT_KEYMAP[a] || '';
+}
 function actionKeyLabel(a) { return keyShort(actionKeyId(a)); }
 function customById(id) { return cfg.custom.find((c) => c.id === id); }
 function nextCustomId() {
@@ -1079,6 +1147,8 @@ function actionName(id) {
   if (si >= 0) { const lab = cfg.slotLabels[si]; return '空位 ' + (si + 1) + (lab ? ' · ' + lab : ''); }
   const c = customById(id);
   if (c) return '自定义：' + c.label;
+  const b = candidateById(id);
+  if (b) return b.label;
   const row = KEYMAP_ROWS.find((r) => r.id === id);
   if (row) return row.name.replace(/（.*?）/g, '');
   const a = BUILTIN_ACTIONS.find((x) => x.id === id);
@@ -1127,65 +1197,84 @@ function openSlotConfig() {
   renderKeymapSheet();
   openSheet($('keysSheet'));
 }
+// 统一创建「方向盘上方」与「中央网格」共用按键元素（支持内置 / 备选 / 自定义 / 空位）
+function createActionButton(id, zone, idx) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'act';
+  b.dataset.oid = id;
+  b.dataset.zone = zone;
+  b.dataset.pos = String(idx);
+  const si = SLOT_IDS.indexOf(id);
+  if (si >= 0) {
+    const keyId = cfg.keymap[id];
+    const configured = validKeyId(keyId);
+    b.classList.add('slot', configured ? 'ready' : 'empty');
+    b.dataset.slot = id;
+    if (configured) {
+      b.dataset.keep = '1';
+      b.dataset.key = id;
+      b.dataset.mode = 'pulse';
+      const lab = cfg.slotLabels[si] || ('自定义' + (si + 1));
+      b.innerHTML = '<span class="act-ico">✦</span><span class="act-txt">' + escapeHtml(lab) +
+        '</span><span class="act-key">' + escapeHtml(keyShort(keyId)) + '</span>';
+      b.title = lab + ' · 当前按键：' + keyLong(keyId) + '（可在设置 → 功能按键里改名字 / 按键）';
+    } else {
+      b.innerHTML = '<span class="act-ico">＋</span><span class="act-txt">空位 ' + (si + 1) + '</span><span class="act-key">设置</span>';
+      b.title = '自定义空位：点一下到设置里设置名字和键盘按键';
+      b.addEventListener('click', openSlotConfig);
+    }
+    return b;
+  }
+  const c = customById(id);
+  if (c) {
+    b.classList.add('custom');
+    b.dataset.keep = '1';
+    b.dataset.key = c.id;
+    b.dataset.mode = c.mode;
+    b.innerHTML = '<span class="act-ico">✦</span><span class="act-txt">' + escapeHtml(c.label) +
+      '</span><span class="act-key">' + escapeHtml(actionKeyLabel(c.id)) + '</span>';
+    b.title = c.label + ' · 当前按键：' + keyLong(actionKeyId(c.id)) + ' · ' + (c.mode === 'hold' ? '按住触发' : '点按触发');
+    return b;
+  }
+  const cb = candidateById(id);
+  if (cb) {
+    b.classList.add('custom');
+    b.dataset.keep = '1';
+    b.dataset.key = cb.id;
+    b.dataset.mode = cb.mode;
+    b.innerHTML = '<span class="act-ico">✦</span><span class="act-txt">' + escapeHtml(cb.label) +
+      '</span><span class="act-key">' + escapeHtml(keyShort(cb.key)) + '</span>';
+    b.title = cb.label + ' · 当前按键：' + keyLong(cb.key) + ' · ' + (cb.mode === 'hold' ? '按住触发' : '点按触发');
+    return b;
+  }
+  const a = BUILTIN_ACTIONS.find((x) => x.id === id && !x.btn);
+  if (!a) return null;
+  b.dataset.key = a.id;
+  b.dataset.mode = a.mode;
+  const stageBadge = (a.id === 'headlight' || a.id === 'wipers') ? '<span class="act-stage"></span>' : '';
+  b.innerHTML = '<span class="act-ico">' + a.ico + '</span><span class="act-txt">' + a.label +
+    '</span>' + stageBadge + '<span class="act-key">' + escapeHtml(actionKeyLabel(a.id)) + '</span>';
+  b.title = a.label + ' · 当前按键：' + keyLong(actionKeyId(a.id)) + '（可在设置 → 功能按键里改）';
+  return b;
+}
+function renderWheelKeys() {
+  const wrap = $('wheelKeys');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  cfg.wheelKeys.forEach((id, idx) => {
+    const b = createActionButton(id, 'wheel', idx);
+    if (b) wrap.appendChild(b);
+  });
+  wrap.querySelectorAll('.act').forEach(bindActionBtn);
+}
 function renderActions() {
   const wrap = $('actions');
   if (!wrap) return;
   wrap.innerHTML = '';
-  cfg.actionOrder.forEach((id) => {
-    const si = SLOT_IDS.indexOf(id);
-    if (si >= 0) {
-      // 主界面两个自定义空位（名字 + 任意键盘键），未设置时显示「＋ 空位」
-      const keyId = cfg.keymap[id];
-      const configured = validKeyId(keyId);
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'act slot' + (configured ? ' ready' : ' empty');
-      b.dataset.oid = id;
-      b.dataset.slot = id;
-      if (configured) b.dataset.keep = '1';
-      if (configured) {
-        b.dataset.key = id;
-        b.dataset.mode = 'pulse';
-        const lab = cfg.slotLabels[si] || ('自定义' + (si + 1));
-        b.innerHTML = '<span class="act-ico">✦</span><span class="act-txt">' + escapeHtml(lab) +
-          '</span><span class="act-key">' + escapeHtml(keyShort(keyId)) + '</span>';
-        b.title = lab + ' · 当前按键：' + keyLong(keyId) + '（可在设置 → 功能按键里改名字 / 按键）';
-      } else {
-        b.innerHTML = '<span class="act-ico">＋</span><span class="act-txt">空位 ' + (si + 1) + '</span><span class="act-key">设置</span>';
-        b.title = '自定义空位：点一下到设置里设置名字和键盘按键';
-        b.addEventListener('click', openSlotConfig);
-      }
-      wrap.appendChild(b);
-      return;
-    }
-    const c = customById(id);
-    if (c) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'act custom';
-      b.dataset.oid = id;
-      b.dataset.keep = '1';
-      b.dataset.key = c.id;
-      b.dataset.mode = c.mode;
-      b.innerHTML = '<span class="act-ico">✦</span><span class="act-txt">' + escapeHtml(c.label) +
-        '</span><span class="act-key">' + escapeHtml(actionKeyLabel(c.id)) + '</span>';
-      b.title = c.label + ' · 当前按键：' + keyLong(actionKeyId(c.id)) + ' · ' + (c.mode === 'hold' ? '按住触发' : '点按触发');
-      wrap.appendChild(b);
-      return;
-    }
-    const a = BUILTIN_ACTIONS.find((x) => x.id === id && !x.btn);
-    if (!a) return;
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'act';
-    b.dataset.oid = id;
-    b.dataset.key = a.id;
-    b.dataset.mode = a.mode;
-    const stageBadge = (a.id === 'headlight' || a.id === 'wipers') ? '<span class="act-stage"></span>' : '';
-    b.innerHTML = '<span class="act-ico">' + a.ico + '</span><span class="act-txt">' + a.label +
-      '</span>' + stageBadge + '<span class="act-key">' + escapeHtml(actionKeyLabel(a.id)) + '</span>';
-    b.title = a.label + ' · 当前按键：' + keyLong(actionKeyId(a.id)) + '（可在设置 → 功能按键里改）';
-    wrap.appendChild(b);
+  cfg.actionOrder.forEach((id, idx) => {
+    const b = createActionButton(id, 'actions', idx);
+    if (b) wrap.appendChild(b);
   });
   wrap.querySelectorAll('.act').forEach(bindActionBtn);
   const dashEl = $('dash');
@@ -1193,8 +1282,12 @@ function renderActions() {
   applyResponsiveActions();
   invalidateSyncNodes();
   syncActionStates(true);
-  renderOrderPreview();
-  refreshOrderIfOpen();
+}
+function renderLayout() {
+  renderWheelKeys();
+  renderActions();
+  updateKeyLabelsOnStatic();
+  renderOptionalTray();
 }
 /* ---------- 屏幕尺寸自适应：小屏自动收起一行（或两行）次要按键，不丢配置 ---------- */
 function screenTier() {
@@ -1213,7 +1306,7 @@ function applyResponsiveActions() {
   const items = Array.from(wrap.querySelectorAll('.act'));
   let shown = items.length;
   for (const b of items) b.classList.remove('slim-hide');
-  if (shown <= cap) return;
+  if (layoutEdit || shown <= cap) return;   // 换位模式展示全部按键，避免小屏隐藏导致无法拖放
   // 隐藏候选：未配置的空位 + 低优先级内置键（按 SLIM_HIDE_ORDER 从最不重要开始）；已配置空位和自定义键保留
   const cands = [];
   for (const b of items) {
@@ -1232,105 +1325,247 @@ function applyResponsiveActions() {
     shown--;
   }
 }
-/* ---------- 调整主界面按键顺序（空位 / 内置功能键 / 自定义按键 全部可调） ---------- */
-function refreshOrderIfOpen() {
-  const el = $('orderPicker');
-  if (el && !el.classList.contains('hidden')) renderOrderPicker();
-}
-function orderItemMeta(id) {
+/* ---------- 主界面按键拖放换位（方向盘上方 + 中央网格 + 右上角备选按键池） ---------- */
+let layoutEdit = false;
+let armedCandidate = null;      // 点选备选按键后待放入的 id
+let pendingCandKey = null;      // 新增备选按键时选中的键盘键
+let drag = null;                // { src, candId, srcEl, ghost, target, startX, startY, moved, pid }
+function placedIds() { return cfg.wheelKeys.concat(cfg.actionOrder); }
+function arrFor(zone) { return zone === 'wheel' ? cfg.wheelKeys : cfg.actionOrder; }
+function candidateById(id) { return (cfg.candidates || []).find((c) => c.id === id); }
+function candMeta(id) {
   const si = SLOT_IDS.indexOf(id);
   if (si >= 0) {
     const kid = cfg.keymap[id];
-    const ready = validKeyId(kid);
-    return { id, ico: '✦', label: actionName(id), keyTxt: ready ? keyShort(kid) : '未设置', slot: true, ready };
+    return { id, ico: '✦', label: actionName(id), keyTxt: validKeyId(kid) ? keyShort(kid) : '未设置' };
   }
   const c = customById(id);
-  if (c) return { id, ico: '✦', label: c.label, keyTxt: actionKeyLabel(id), custom: true };
+  if (c) return { id, ico: '✦', label: c.label, keyTxt: actionKeyLabel(id) };
+  const b = candidateById(id);
+  if (b) return { id, ico: '✦', label: b.label, keyTxt: keyShort(b.key) };
   const a = BUILTIN_ACTIONS.find((x) => x.id === id && !x.btn);
   return a ? { id, ico: a.ico, label: a.label, keyTxt: actionKeyLabel(id) } : null;
 }
-function renderOrderPreview() {
-  const box = $('orderPreview');
-  if (!box) return;
-  box.innerHTML = '';
-  cfg.actionOrder.forEach((id, idx) => {
-    const a = orderItemMeta(id);
-    if (!a) return;
-    const chip = document.createElement('span');
-    chip.className = 'op-chip' + (a.custom ? ' custom' : '') + (a.slot && !a.ready ? ' off' : '');
-    chip.dataset.oid = id;
-    chip.innerHTML = '<i>' + (idx + 1) + '</i>' + escapeHtml(a.label);
-    box.appendChild(chip);
-  });
-}
-function openOrderPicker() {
-  const el = $('orderPicker');
-  if (!el) return;
-  renderOrderPicker();
-  el.classList.remove('hidden');
-}
-function closeOrderPicker() {
-  const el = $('orderPicker');
-  if (el) el.classList.add('hidden');
-}
-function renderOrderPicker() {
-  const list = $('opList');
+function renderOptionalTray() {
+  const list = $('optTrayList');
   if (!list) return;
   list.innerHTML = '';
-  cfg.actionOrder.forEach((id, idx) => {
-    const a = orderItemMeta(id);
-    if (!a) return;
-    const row = document.createElement('div');
-    row.className = 'op-row' + (a.slot && !a.ready ? ' off' : '') + (a.custom ? ' custom' : '');
-    row.dataset.oid = id;
-    const num = document.createElement('span');
-    num.className = 'op-no';
-    num.textContent = String(idx + 1);
-    const ico = document.createElement('span');
-    ico.className = 'op-ico';
-    ico.textContent = a.ico;
-    const name = document.createElement('span');
-    name.className = 'op-name';
-    name.textContent = a.label;
-    const key = document.createElement('span');
-    key.className = 'op-key';
-    key.textContent = a.keyTxt;
-    const left = document.createElement('button');
-    left.type = 'button';
-    left.className = 'op-mv op-left';
-    left.textContent = '‹';
-    left.title = '往前移一位';
-    left.disabled = idx === 0;
-    left.addEventListener('click', () => moveOrder(idx, -1));
-    const right = document.createElement('button');
-    right.type = 'button';
-    right.className = 'op-mv op-right';
-    right.textContent = '›';
-    right.title = '往后移一位';
-    right.disabled = idx === cfg.actionOrder.length - 1;
-    right.addEventListener('click', () => moveOrder(idx, 1));
-    row.append(num, ico, name, key, left, right);
-    list.appendChild(row);
+  const placed = new Set(placedIds());
+  const pool = placeableIdSet(cfg.custom, cfg.candidates);
+  const ids = Array.from(pool).filter((id) => !placed.has(id));
+  if (!ids.length) {
+    const empty = document.createElement('div');
+    empty.className = 'opt-empty';
+    empty.textContent = '备选按键已全部放入界面，点右上角「＋ 新增」可创建更多';
+    list.appendChild(empty);
+    return;
+  }
+  ids.forEach((id) => {
+    const m = candMeta(id);
+    if (!m) return;
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'opt-chip' + (armedCandidate === id ? ' armed' : '') + (candidateById(id) ? ' user' : '');
+    chip.dataset.cand = id;
+    chip.innerHTML = '<span class="opt-ico">' + m.ico + '</span><span class="opt-name">' + escapeHtml(m.label) +
+      '</span><span class="opt-key">' + escapeHtml(m.keyTxt) + '</span>' +
+      (candidateById(id) ? '<span class="opt-del" title="删除这个备选按键">×</span>' : '');
+    chip.title = m.label + ' · 拖到界面按键上替换，或先点选再点目标按键';
+    list.appendChild(chip);
   });
 }
-function moveOrder(idx, dir) {
-  const j = idx + dir;
-  if (idx < 0 || idx >= cfg.actionOrder.length || j < 0 || j >= cfg.actionOrder.length) return;
-  const t = cfg.actionOrder[idx];
-  cfg.actionOrder[idx] = cfg.actionOrder[j];
-  cfg.actionOrder[j] = t;
-  saveCfg();
-  renderOrderPicker();
-  renderActions();
-  updateKeySummary();
+function swapPlaced(a, b) {
+  if (!a || !b || (a.zone === b.zone && a.idx === b.idx)) return;
+  const A = arrFor(a.zone), B = arrFor(b.zone);
+  if (!A || !B || a.idx < 0 || a.idx >= A.length || b.idx < 0 || b.idx >= B.length) return;
+  const t = A[a.idx]; A[a.idx] = B[b.idx]; B[b.idx] = t;
+  saveCfg(); renderLayout(); updateKeySummary();
+  toast('已交换「' + actionName(A[a.idx]) + '」与「' + actionName(B[b.idx]) + '」');
 }
-function resetOrder() {
-  cfg.actionOrder = defaultActionOrder(cfg.custom);
-  saveCfg();
-  renderOrderPicker();
-  renderActions();
+function placeCandidate(id, dst) {
+  if (!id || !dst) return;
+  const arr = arrFor(dst.zone);
+  if (!arr || dst.idx < 0 || dst.idx >= arr.length) return;
+  const replaced = arr[dst.idx];
+  arr[dst.idx] = id;
+  armedCandidate = null;
+  saveCfg(); renderLayout(); updateKeySummary();
+  toast('已放入「' + actionName(id) + '」' + (replaced ? '，替换「' + actionName(replaced) + '」' : ''));
+}
+function cancelDrag() {
+  if (!drag) return;
+  if (drag.ghost) drag.ghost.remove();
+  if (drag.target) drag.target.classList.remove('drop-target');
+  if (drag.srcEl) drag.srcEl.classList.remove('dragging-src');
+  drag = null;
+}
+function makeGhost(sourceEl, x, y) {
+  const g = sourceEl.cloneNode(true);
+  g.classList.add('drag-ghost');
+  g.classList.remove('drop-target', 'armed');
+  const r = sourceEl.getBoundingClientRect();
+  g.style.width = Math.max(56, r.width) + 'px';
+  g.style.height = Math.max(28, r.height) + 'px';
+  g.style.left = x + 'px';
+  g.style.top = y + 'px';
+  document.body.appendChild(g);
+  return g;
+}
+function targetFromPoint(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const btn = el && el.closest ? el.closest('#app .act') : null;
+  return btn && btn.dataset.zone ? btn : null;
+}
+function setDropTarget(el) {
+  if (drag.target === el) return;
+  if (drag.target) drag.target.classList.remove('drop-target');
+  drag.target = el;
+  if (el) el.classList.add('drop-target');
+}
+function onLayoutPointerDown(e) {
+  if (!layoutEdit || !e.target || !e.target.closest) return;
+  const chip = e.target.closest('.opt-chip');
+  if (chip && chip.dataset.cand) {
+    if (e.target.classList.contains('opt-del')) return;   // 删除按钮单独处理
+    e.preventDefault();
+    drag = { candId: chip.dataset.cand, srcEl: chip, startX: e.clientX, startY: e.clientY, moved: false, pid: e.pointerId };
+    return;
+  }
+  const btn = e.target.closest('#app .act');
+  if (btn && btn.dataset.zone) {
+    e.preventDefault(); e.stopPropagation();   // 编辑模式屏蔽正常按键触发
+    drag = {
+      src: { zone: btn.dataset.zone, idx: +btn.dataset.pos, id: btn.dataset.oid },
+      srcEl: btn, startX: e.clientX, startY: e.clientY, moved: false, pid: e.pointerId
+    };
+  }
+}
+function onLayoutPointerMove(e) {
+  if (!drag || drag.pid !== e.pointerId) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    drag.ghost = makeGhost(drag.srcEl, drag.startX, drag.startY);
+    if (drag.src) drag.srcEl.classList.add('dragging-src');
+  }
+  e.preventDefault();
+  drag.ghost.style.left = (e.clientX - 28) + 'px';
+  drag.ghost.style.top = (e.clientY - 17) + 'px';
+  setDropTarget(targetFromPoint(e.clientX, e.clientY));
+}
+function onLayoutPointerUp(e) {
+  if (!drag || drag.pid !== e.pointerId) return;
+  const d = drag;
+  const dst = targetFromPoint(e.clientX, e.clientY);
+  const dstPos = dst ? { zone: dst.dataset.zone, idx: +dst.dataset.pos } : null;
+  cancelDrag();
+  if (d.moved) {
+    if (d.candId && dstPos) placeCandidate(d.candId, dstPos);
+    else if (d.src && dstPos) swapPlaced(d.src, dstPos);
+  } else if (d.candId) {
+    armedCandidate = armedCandidate === d.candId ? null : d.candId;
+    renderOptionalTray();
+    if (armedCandidate) toast('已选中「' + actionName(armedCandidate) + '」，点界面上要替换的按键');
+  } else if (d.src && armedCandidate) {
+    placeCandidate(armedCandidate, { zone: d.src.zone, idx: d.src.idx });
+  }
+}
+function onLayoutClick(e) {
+  if (!layoutEdit || !e.target || !e.target.closest) return;
+  if (e.target.closest('.opt-del')) {
+    e.preventDefault();
+    const chip = e.target.closest('.opt-chip');
+    if (chip && chip.dataset.cand) removeCandidate(chip.dataset.cand);
+    return;
+  }
+  if (e.target.closest('#app .act')) { e.preventDefault(); e.stopPropagation(); }
+}
+function enterLayoutEdit() {
+  closeSheets();
+  layoutEdit = true;
+  armedCandidate = null;
+  document.body.classList.add('layout-edit');
+  $('editBar').classList.remove('hidden');
+  $('optionalTray').classList.remove('hidden');
+  renderLayout();
+  toast('拖动按键交换位置，右上角备选按键可拖入');
+}
+function exitLayoutEdit() {
+  layoutEdit = false;
+  armedCandidate = null;
+  document.body.classList.remove('layout-edit');
+  $('editBar').classList.add('hidden');
+  $('optionalTray').classList.add('hidden');
+  const form = $('candForm');
+  if (form) form.classList.add('hidden');
+  cancelDrag();
+  renderLayout();
   updateKeySummary();
-  toast('已恢复默认按键顺序');
+  toast('按键布局已保存');
+}
+function resetLayout() {
+  cfg.wheelKeys = WHEEL_KEYS.slice();
+  cfg.actionOrder = defaultActionOrder(cfg.custom);
+  armedCandidate = null;
+  saveCfg(); renderLayout(); updateKeySummary();
+  toast('已恢复默认按键布局');
+}
+function nextCandidateId() {
+  for (let i = 1; i < 99; i++) { const id = 'b' + i; if (!candidateById(id)) return id; }
+  return 'b99';
+}
+function addCandidate() {
+  const nameEl = $('candName');
+  const label = (nameEl.value || '').trim().slice(0, 8);
+  if (!label) { toast('请填写备选按键名字'); nameEl.focus(); return; }
+  const key = validKeyId(pendingCandKey) ? pendingCandKey : 'KeyQ';
+  cfg.candidates.push({ id: nextCandidateId(), label, key, mode: $('candHold').checked ? 'hold' : 'pulse' });
+  pendingCandKey = null;
+  nameEl.value = '';
+  $('candForm').classList.add('hidden');
+  saveCfg(); syncKeymap(); renderLayout(); updateKeySummary();
+  const chip = document.querySelector('.opt-chip[data-cand="' + cfg.candidates[cfg.candidates.length - 1].id + '"]');
+  if (chip && chip.scrollIntoView) chip.scrollIntoView({ block: 'nearest' });
+  toast('已新增备选按键「' + label + '」，可拖入界面');
+}
+function removeCandidate(id) {
+  cfg.candidates = cfg.candidates.filter((c) => c.id !== id);
+  armedCandidate = null;
+  saveCfg(); syncKeymap(); renderLayout(); updateKeySummary();
+  toast('已删除备选按键');
+}
+function setupLayoutEdit() {
+  document.addEventListener('pointerdown', onLayoutPointerDown, true);
+  document.addEventListener('pointermove', onLayoutPointerMove, true);
+  document.addEventListener('pointerup', onLayoutPointerUp, true);
+  document.addEventListener('pointercancel', cancelDrag, true);
+  document.addEventListener('click', onLayoutClick, true);
+  const bar = $('editBar');
+  if (bar) {
+    $('editDoneBtn').addEventListener('click', exitLayoutEdit);
+    $('editResetBtn').addEventListener('click', resetLayout);
+    $('editTrayBtn').addEventListener('click', () => {
+      $('optionalTray').classList.toggle('hidden');
+      renderOptionalTray();
+    });
+  }
+  const tray = $('optionalTray');
+  if (tray) {
+    const addBtn = $('addCandBtn');
+    if (addBtn) addBtn.addEventListener('click', () => {
+      $('candForm').classList.toggle('hidden');
+      if (!$('candForm').classList.contains('hidden')) $('candName').focus();
+    });
+    const keyBtn = $('candKeyBtn');
+    if (keyBtn) keyBtn.addEventListener('click', () => openKeyPicker('__candidate__'));
+    const saveBtn = $('candSaveBtn');
+    if (saveBtn) saveBtn.addEventListener('click', addCandidate);
+    const cancelBtn = $('candCancelBtn');
+    if (cancelBtn) cancelBtn.addEventListener('click', () => {
+      pendingCandKey = null;
+      $('candForm').classList.add('hidden');
+    });
+  }
 }
 
 function updateKeyLabelsOnStatic() {
@@ -1348,9 +1583,9 @@ function updateKeyLabelsOnStatic() {
   });
 }
 function setupActions() {
-  renderActions();
-  updateKeyLabelsOnStatic();
-  document.querySelectorAll('.cc-btn, .turn-btn, .wheel-keys .act').forEach(bindActionBtn);
+  renderLayout();
+  setupLayoutEdit();
+  document.querySelectorAll('.cc-btn, .turn-btn').forEach(bindActionBtn);
 }
 
 /* ================= 按键映射 / 自定义按键（设置面板） ================= */
@@ -1362,8 +1597,10 @@ function updateKeySummary() {
   for (const a in DEFAULT_KEYMAP) if (cfg.keymap[a] !== DEFAULT_KEYMAP[a]) mod++;
   const slotsOn = SLOT_IDS.filter((sid) => validKeyId(cfg.keymap[sid])).length;
   const defOrd = defaultActionOrder(cfg.custom);
-  const ordMod = cfg.actionOrder.length !== defOrd.length || cfg.actionOrder.some((id, i) => id !== defOrd[i]);
-  el.textContent = (mod ? mod + ' 项已改' : '全部默认') + ' · 空位 ' + slotsOn + '/2 · 自定义 ' + cfg.custom.length + ' 个' + (ordMod ? ' · 顺序已调' : '');
+  const ordMod = cfg.actionOrder.length !== defOrd.length || cfg.actionOrder.some((id, i) => id !== defOrd[i])
+    || cfg.wheelKeys.some((id, i) => id !== WHEEL_KEYS[i]);
+  el.textContent = (mod ? mod + ' 项已改' : '全部默认') + ' · 空位 ' + slotsOn + '/2 · 自定义 ' + cfg.custom.length +
+    (cfg.candidates.length ? ' · 备选 ' + cfg.candidates.length + ' 个' : '') + (ordMod ? ' · 布局已调' : '');
 }
 function renderKeymapSheet() {
   const grid = $('kmGrid');
@@ -1509,10 +1746,10 @@ function renderCustomList() {
     add.textContent = cfg.custom.length >= MAX_CUSTOM ? '已达上限（' + MAX_CUSTOM + ' 个）' : '＋ 添加自定义按键';
   }
 }
-const CUSTOM_FREE_KEYS = ['KeyU', 'KeyI', 'KeyY', 'KeyT', 'KeyG', 'KeyV', 'KeyB', 'KeyM', 'F6', 'F7', 'F8', 'KeyZ', 'KeyX', 'KeyN', 'KeyJ', 'KeyK'];
+const CUSTOM_FREE_KEYS = ['KeyY', 'KeyG', 'KeyQ', 'KeyB', 'F6', 'F7', 'F8', 'KeyZ', 'KeyX', 'KeyJ', 'KeyK', 'KeyR', 'KeyD', 'Comma', 'Period'];
 function pickFreeKey(map) {
-  const used = new Set(Object.values(map));
-  return CUSTOM_FREE_KEYS.find((k) => !used.has(k)) || 'KeyU';
+  const used = new Set(Object.values(map).concat(Object.values(DEFAULT_KEYMAP), cfg.candidates.map((c) => c.key)));
+  return CUSTOM_FREE_KEYS.find((k) => !used.has(k)) || 'KeyQ';
 }
 function addCustom() {
   if (cfg.custom.length >= MAX_CUSTOM) return;
@@ -1553,8 +1790,8 @@ function deleteCustom(id) {
 function openKeyPicker(actionId) {
   kpAction = actionId;
   kpGroup = 'common';
-  const cur = cfg.keymap[actionId];
-  $('kpTitle').textContent = '选择按键 · ' + actionName(actionId);
+  const cur = actionId === '__candidate__' ? (pendingCandKey || 'KeyQ') : cfg.keymap[actionId];
+  $('kpTitle').textContent = '选择按键 · ' + (actionId === '__candidate__' ? '新备选按键' : actionName(actionId));
   $('kpSub').textContent = '当前：' + keyLong(cur) + '　点一下要改成的键盘按键';
   renderKeyPicker();
   $('keyPicker').classList.remove('hidden');
@@ -1578,7 +1815,7 @@ function renderKeyPicker() {
   });
   const grid = $('kpGrid');
   grid.innerHTML = '';
-  const cur = kpAction ? cfg.keymap[kpAction] : '';
+  const cur = kpAction === '__candidate__' ? (pendingCandKey || 'KeyQ') : (kpAction ? cfg.keymap[kpAction] : '');
   Object.keys(KEY_DEFS).forEach((id) => {
     const d = KEY_DEFS[id];
     if (d.group !== kpGroup) return;
@@ -1594,6 +1831,13 @@ function renderKeyPicker() {
 function pickKey(keyId) {
   if (!kpAction || !validKeyId(keyId)) return;
   const act = kpAction;
+  if (act === '__candidate__') {
+    pendingCandKey = keyId;
+    const btn = $('candKeyBtn');
+    if (btn) btn.textContent = keyShort(keyId);
+    closeKeyPicker();
+    return;
+  }
   const others = Object.keys(cfg.keymap).filter((a) => a !== act && cfg.keymap[a] === keyId);
   cfg.keymap[act] = keyId;
   const si = SLOT_IDS.indexOf(act);
@@ -1634,8 +1878,7 @@ function sendKeymap() {
 }
 function syncKeymap() {
   sendKeymap();
-  updateKeyLabelsOnStatic();
-  renderActions();
+  renderLayout();
   updateKeySummary();
 }
 
@@ -1938,7 +2181,6 @@ function closeSheets() {
   const ks = $('keysSheet');
   if (ks) ks.classList.add('hidden');
   closeKeyPicker();
-  closeOrderPicker();
   const tut = $('tutorialSheet');
   if (tut && !tut.classList.contains('hidden')) {
     tut.classList.add('hidden');
@@ -1977,13 +2219,7 @@ function bindSettings() {
   const kpOverlay = $('keyPicker');
   if (kpOverlay) kpOverlay.addEventListener('click', (e) => { if (e.target === kpOverlay) closeKeyPicker(); });
   const openOrder = $('openOrderBtn');
-  if (openOrder) openOrder.addEventListener('click', openOrderPicker);
-  const opReset = $('opReset');
-  if (opReset) opReset.addEventListener('click', resetOrder);
-  const opClose = $('opClose');
-  if (opClose) opClose.addEventListener('click', closeOrderPicker);
-  const opOverlay = $('orderPicker');
-  if (opOverlay) opOverlay.addEventListener('click', (e) => { if (e.target === opOverlay) closeOrderPicker(); });
+  if (openOrder) openOrder.addEventListener('click', enterLayoutEdit);
 
   const tutBtn = $('tutorialBtn');
   if (tutBtn) tutBtn.addEventListener('click', () => openTutorial(false));
