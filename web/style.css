@@ -332,6 +332,10 @@ button{font-family:inherit}
 .look-name{flex:none;font-size:clamp(11px,2vh,13px);font-weight:700;color:var(--text2);letter-spacing:.08em;white-space:nowrap}
 .look-tip{flex:1;min-width:0;text-align:right;font-size:clamp(8px,1.45vh,10.5px);color:var(--dim);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .look.active .look-tip{color:var(--text2)}
+.look-head .gyro-cal{
+  background:transparent;border:1px solid var(--line2);color:var(--pink);
+  border-radius:6px;padding:0 6px;font-size:10px;line-height:1.5;cursor:pointer;white-space:nowrap;
+}
 .look-area{
   position:relative;flex:1;min-height:0;margin-top:clamp(2px,.5vh,4px);
   border-radius:clamp(8px,1.4vw,11px);
@@ -645,7 +649,8 @@ button{font-family:inherit}
 
 .slider-row{margin-bottom:5px}
 .slider-row:last-child{margin-bottom:0}
-#varMaxRow.off{opacity:.4;pointer-events:none}
+#varMaxRow.off,#gyroSensRow.off{opacity:.4;pointer-events:none}
+#gyroCalBtn{margin-top:4px;font-size:11px;padding:4px 10px}
 .slider-row label{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;color:var(--text2);margin-bottom:2px;font-weight:600}
 .slider-row .val{
   flex:none;display:inline-flex;align-items:baseline;justify-content:center;gap:1px;

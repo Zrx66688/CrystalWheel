@@ -375,6 +375,7 @@ public class MainActivity extends Activity {
                         float qw = tmpQ[0], qx = tmpQ[1], qy = tmpQ[2], qz = tmpQ[3];
                         float steerDeg;
                         float tiltDeg;
+                        float axDeg, ayDeg;
                         synchronized (qLock) {
                             if (!haveCal) {
                                 qCal[0] = qw; qCal[1] = qx; qCal[2] = qy; qCal[3] = qz;
@@ -393,10 +394,14 @@ public class MainActivity extends Activity {
                             // 页面端 __pwNatSteer 会取反为「右正左负」再显示/下发
                             steerDeg = (float) Math.toDegrees(2.0 * Math.atan2(rz, rw));
                             tiltDeg = (float) Math.toDegrees(2.0 * Math.atan2(ry, rw));
+                            // 绕设备 X / Y 轴的相对姿态角（度），供页面端按屏幕方向换算为视野俯仰 / 偏航
+                            axDeg = (float) Math.toDegrees(2.0 * Math.atan2(rx, rw));
+                            ayDeg = (float) Math.toDegrees(2.0 * Math.atan2(ry, rw));
                         }
                         w.evaluateJavascript(String.format(Locale.US,
-                                "window.__pwNatSteer&&window.__pwNatSteer(%.2f,%.2f)",
-                                steerDeg, tiltDeg), null);
+                                "window.__pwNatSteer&&window.__pwNatSteer(%.2f,%.2f);" +
+                                "window.__pwNatOrient&&window.__pwNatOrient(%.2f,%.2f)",
+                                steerDeg, tiltDeg, axDeg, ayDeg), null);
                     } catch (Exception ignored) {
                     }
                 }
@@ -449,6 +454,14 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void stopSensor() {
+            runOnUiThread(() -> {
+                sensorWanted = false;
+                stopNativeSensor();
+            });
+        }
+
+        @JavascriptInterface
         public void calibrate() {
             calibrateNativeSensor();
         }
@@ -467,7 +480,7 @@ public class MainActivity extends Activity {
                 }
                 String err = null;
                 if (host.isEmpty() || !host.matches("[A-Za-z0-9._\\-]+")) {
-                    err = "请填写电脑地址，例如 192.168.1.10:8443";
+                    err = "请填写电脑地址，例如 192.168.31.94:8443";
                 } else if (port <= 0 || port > 65535) {
                     err = "端口号不正确";
                 } else if (!c.matches("[A-Z0-9]{4,12}")) {

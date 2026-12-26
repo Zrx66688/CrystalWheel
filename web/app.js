@@ -189,8 +189,9 @@ const DEFAULT_CFG = {
   // 可变转向比：低速 1.0 保持 1:1 线性，高速平滑升到 varMax（转向比越大，同样转角输出越小、越稳）
   varRatio: true, varMax: 1.6,
   accent: '#ffa1d6', accent2: '#c3b1ff', theme: 'sakura', gear: 'N', gearInit: true,
-  // 视野操控（右上方触控板）
+  // 视野操控（右上方触控板 + 可选手机陀螺仪）
   lookSens: 1.4, lookBack: 1, lookFlipX: false, lookFlipY: false,
+  gyroLook: false, gyroSens: 1.0,
   // 功能按键映射（动作 id → 键盘键 id）、自定义按键、主界面两个空位的名字、主界面按键顺序
   keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], slotLabels: ['', ''],
   actionOrder: ACTION_ORDER_DEFAULT.slice()
@@ -232,6 +233,8 @@ function loadCfg() {
       c.lookBack = clamp(+c.lookBack || 1, 0.2, 8);
       c.lookFlipX = !!c.lookFlipX;
       c.lookFlipY = !!c.lookFlipY;
+      c.gyroLook = !!c.gyroLook;
+      c.gyroSens = clamp(+c.gyroSens || 1, 0.3, 3);
       if (!HEX_RE.test(c.accent || '')) c.accent = DEFAULT_CFG.accent;
       if (!HEX_RE.test(c.accent2 || '')) c.accent2 = DEFAULT_CFG.accent2;
       if (!THEMES.some((t) => t.id === c.theme)) c.theme = 'custom';
@@ -328,6 +331,8 @@ let gearManualUntil = 0;        // 手动换挡后短暂保护，避免游戏尚
 let lookX = 0, lookY = 0;
 let lookTouching = false;
 let lookRet = null;             // 回正动画 {x0, y0, t0, dur}；null = 未在回正
+// 陀螺仪视野：与触控板输出叠加，互不干扰
+let gyroLookX = 0, gyroLookY = 0;
 let serverMode = 'pad';         // 服务端输出模式：pad（虚拟手柄）/ keyboard（兼容模式）
 // 遥测（服务端推来的车辆仪表数据）
 let tele = { state: 'off' };
@@ -499,13 +504,15 @@ function updateLookKnob(force) {
   const d = lookKnobDims();
   const mx = Math.max(4, d.w / 2 - 10);
   const my = Math.max(3, d.h / 2 - 10);
-  const kx = lookX * mx;
-  const ky = lookY * my;
+  const lx = clamp(lookX + gyroLookX, -1, 1);
+  const ly = clamp(lookY + gyroLookY, -1, 1);
+  const kx = lx * mx;
+  const ky = ly * my;
   if (force || Math.abs(kx - lookUi.kx) > 0.4 || Math.abs(ky - lookUi.ky) > 0.4) {
     lookUi.kx = kx; lookUi.ky = ky;
     knob.style.transform = 'translate(' + kx.toFixed(1) + 'px,' + (-ky).toFixed(1) + 'px)';
   }
-  const dim = Math.abs(lookX) < 0.004 && Math.abs(lookY) < 0.004;
+  const dim = Math.abs(lx) < 0.004 && Math.abs(ly) < 0.004;
   if (force || dim !== lookUi.dim) {
     lookUi.dim = dim;
     knob.classList.toggle('off', dim);
@@ -518,7 +525,9 @@ function updateLookLock() {
   el.classList.toggle('locked', locked);
   if (locked) {
     lookX = lookY = 0;
+    gyroLookX = gyroLookY = 0;
     lookRet = null;
+    syncGyroLook();
     updateLookKnob(true);
   }
 }
@@ -578,6 +587,88 @@ function setupLook() {
   el.addEventListener('lostpointercapture', end);
   updateLookKnob(true);
 }
+
+/* ---------- 手机陀螺仪视野（相对校准姿态，与触控板叠加） ---------- */
+const GYRO_YAW_SPAN = 28;      // 度：水平满偏基准角度（越小越灵敏）
+const GYRO_PITCH_SPAN = 22;    // 度：垂直满偏基准角度
+let gyroActive = false;
+let nativeGyroSeen = false;    // 收到原生旋转矢量数据后忽略 Web deviceorientation，避免双源
+let gyroWebBase = null;        // Web 事件的姿态基准 {beta, gamma}
+let gyroWebListener = null;
+
+function screenAngleDeg() {
+  const o = screen.orientation && screen.orientation.angle;
+  return typeof o === 'number' ? o : (typeof window.orientation === 'number' ? window.orientation : 0);
+}
+function wrapDeg(d) {
+  return ((d + 180) % 360 + 360) % 360 - 180;
+}
+function applyGyroAxes(ax, ay) {
+  // ax / ay：绕设备 X / Y 轴的相对姿态角（度）；按屏幕旋转角换算为视野偏航 / 俯仰
+  const ang = ((screenAngleDeg() % 360) + 360) % 360;
+  let yaw, pitch;
+  if (ang === 90) { yaw = ax; pitch = -ay; }
+  else if (ang === 270) { yaw = -ax; pitch = ay; }
+  else if (ang === 180) { yaw = ay; pitch = -ax; }
+  else { yaw = -ay; pitch = ax; }
+  const s = clamp(+cfg.gyroSens || 1, 0.3, 3);
+  gyroLookX = clamp((yaw / GYRO_YAW_SPAN) * s, -1, 1);
+  gyroLookY = clamp((pitch / GYRO_PITCH_SPAN) * s, -1, 1);
+  updateLookKnob(false);
+  send(false);
+}
+function onWebOrientation(e) {
+  if (!cfg.gyroLook || nativeGyroSeen || e.beta == null || e.gamma == null) return;
+  if (!gyroWebBase) gyroWebBase = { beta: e.beta, gamma: e.gamma };
+  applyGyroAxes(wrapDeg(e.beta - gyroWebBase.beta), wrapDeg(e.gamma - gyroWebBase.gamma));
+}
+function syncGyroCalBtns() {
+  document.querySelectorAll('.gyro-cal').forEach((el) => el.classList.toggle('hidden', !cfg.gyroLook));
+}
+function calibrateGyro() {
+  gyroWebBase = null;
+  gyroLookX = gyroLookY = 0;
+  try {
+    if (window.PW && typeof window.PW.calibrate === 'function') window.PW.calibrate();
+    if (typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().catch(() => {});
+    }
+  } catch (_) {}
+  updateLookKnob(true);
+  send(true);
+  toast('视野已回正校准');
+}
+function syncGyroLook() {
+  const want = !!cfg.gyroLook && running && serverMode !== 'keyboard';
+  if (want === gyroActive) return;
+  gyroActive = want;
+  if (want) {
+    nativeGyroSeen = false;
+    gyroWebBase = null;
+    gyroLookX = gyroLookY = 0;
+    try { if (window.PW && typeof window.PW.startSensor === 'function') window.PW.startSensor(); } catch (_) {}
+    if (!gyroWebListener) {
+      gyroWebListener = onWebOrientation;
+      window.addEventListener('deviceorientation', gyroWebListener, true);
+    }
+  } else {
+    gyroLookX = gyroLookY = 0;
+    if (gyroWebListener) {
+      window.removeEventListener('deviceorientation', gyroWebListener, true);
+      gyroWebListener = null;
+    }
+    try { if (window.PW && typeof window.PW.stopSensor === 'function') window.PW.stopSensor(); } catch (_) {}
+  }
+  updateLookKnob(true);
+  send(true);
+}
+// APK 原生旋转矢量传感器回调（稳定、不受磁力计干扰）
+window.__pwNatOrient = (ax, ay) => {
+  if (!cfg.gyroLook || !gyroActive) return;
+  nativeGyroSeen = true;
+  applyGyroAxes(ax, ay);
+};
 
 /* ================= 车辆仪表盘（SVG 车速表 + 遥测） ================= */
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1601,10 +1692,12 @@ function send(force) {
   const fx = cfg.lookFlipX ? -1 : 1;
   const fy = cfg.lookFlipY ? -1 : 1;
   const lockLook = serverMode === 'keyboard';
+  const vxRaw = clamp(lookX + gyroLookX, -1, 1);
+  const vyRaw = clamp(lookY + gyroLookY, -1, 1);
   try {
     ws.send(JSON.stringify({
       lx: round3(steerDisp), thr: round3(thrOut), brk: round3(brakeOut),
-      vx: lockLook ? 0 : round3(lookX * fx), vy: lockLook ? 0 : round3(lookY * fy),
+      vx: lockLook ? 0 : round3(vxRaw * fx), vy: lockLook ? 0 : round3(vyRaw * fy),
       btn: Array.from(activeBtns), keys: Array.from(activeKeys), gear
     }));
   } catch (_) {}
@@ -1757,6 +1850,11 @@ function syncSettingsUI() {
   });
   $('lookFlipX').checked = !!cfg.lookFlipX;
   $('lookFlipY').checked = !!cfg.lookFlipY;
+  $('gyroLook').checked = !!cfg.gyroLook;
+  $('gyroSens').value = cfg.gyroSens;
+  $('gyroSensVal').textContent = (+cfg.gyroSens).toFixed(1);
+  $('gyroSensRow').classList.toggle('off', !cfg.gyroLook);
+  syncGyroCalBtns();
   const ap = $('accentPick'), ap2 = $('accent2Pick');
   if (ap) ap.value = cfg.accent;
   if (ap2) ap2.value = cfg.accent2;
@@ -1928,6 +2026,22 @@ function bindSettings() {
     syncSettingsUI();
   });
 
+  // 陀螺仪视野（全局设置，不随预设重置）
+  $('gyroLook').addEventListener('change', (e) => {
+    cfg.gyroLook = e.target.checked;
+    saveCfg();
+    syncGyroLook();
+    syncSettingsUI();
+  });
+  $('gyroSens').addEventListener('input', (e) => {
+    cfg.gyroSens = +e.target.value;
+    saveCfg();
+    syncSettingsUI();
+  });
+  document.querySelectorAll('.gyro-cal').forEach((b) => {
+    b.addEventListener('click', calibrateGyro);
+  });
+
   // 视野操控设置
   const bindLook = (id, key, fmt) => {
     $(id).addEventListener('input', (e) => {
@@ -1977,6 +2091,8 @@ function bindSettings() {
     wheelAngle = 0;
     gear = 'N'; gearManualUntil = 0; syncGearUI(false);
     lookX = 0; lookY = 0; lookRet = null;
+    gyroLookX = gyroLookY = 0;
+    syncGyroLook();
     activeKeys.clear();
     applyTheme();
     saveCfg();
@@ -2005,6 +2121,7 @@ function enterApp() {
   $('app').classList.remove('hidden');
   connect();
   running = true;
+  syncGyroLook();
   requestAnimationFrame((t) => {
     lastFrame = t;
     frame(t);

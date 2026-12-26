@@ -154,6 +154,7 @@
       <div class="look" id="lookPad" aria-label="视野操控">
         <div class="look-head">
           <span class="look-name">视野</span>
+          <button type="button" class="gyro-cal hidden" id="lookCalBtn" title="以当前姿态校准视野">校准</button>
         </div>
         <div class="look-area" id="lookArea">
           <div class="look-cross"></div>
@@ -288,6 +289,12 @@
         <label class="check"><span>水平反转</span><input type="checkbox" id="lookFlipX"></label>
         <label class="check"><span>垂直反转</span><input type="checkbox" id="lookFlipY"></label>
       </div>
+      <label class="check"><span>陀螺仪控制视野</span><input type="checkbox" id="gyroLook"></label>
+      <div class="slider-row" id="gyroSensRow">
+        <label><span>陀螺仪灵敏度</span><span class="val"><b id="gyroSensVal">1.0</b></span></label>
+        <input type="range" id="gyroSens" min="0.3" max="3" step="0.1" value="1">
+      </div>
+      <button type="button" class="head-btn gyro-cal hidden" id="gyroCalBtn">以当前姿态校准视野</button>
     </div>
 
     <div class="set-group">
@@ -366,7 +373,7 @@
           <li><b>方向盘总角度</b>：左右打满的总度数，按欧卡2 转向设置调整。</li>
           <li><b>转向死区 / 曲线 / 可变转向比</b>：死区越小越跟手；曲线 1.00 为线性；可变转向比在 30 km/h 以下保持 1.00×，高速平滑升到设定倍率（同样转角输出更小、更稳），仪表旁实时显示倍率。</li>
           <li><b>踏板曲线</b>：1.00 为线性。</li>
-          <li><b>视野灵敏度</b>：越大拖一点转得越多。</li>
+          <li><b>视野灵敏度 / 陀螺仪视野</b>：触控板灵敏度越大拖一点转得越多；开启陀螺仪后倾斜手机即可转视野（与触控板叠加），灵敏度越大同样倾角转得越多，随时点「校准」以当前姿态回正；方向相反时勾选水平 / 垂直反转。</li>
           <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
           <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
           <li><b>按键映射</b>：设置 → 功能按键，可把每个功能改成任意键盘键（字母 / 数字 / 方向键 / F1–F12 / 小键盘等）；主界面两个空位可自定义名字和按键；也可添加自定义文字按键（点按或按住）。</li>
