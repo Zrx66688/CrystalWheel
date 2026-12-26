@@ -4,6 +4,11 @@
 
 针对 **Euro Truck Simulator 2 / American Truck Simulator** 做了适配：车辆仪表遥测、按键状态同步。
 
+## 视频介绍
+
+- 抖音：[完全免费！手机方向盘操作欧卡](https://v.douyin.com/n5wRCb3p0Gc/)
+- 哔哩哔哩：[完全免费的手机方向盘操作欧卡2](https://www.bilibili.com/video/BV1UcS7zuEJe/)
+
 ## 功能
 
 - **虚拟方向盘与踏板**：左侧方向盘支持绝对值转向（转到哪、车轮转到哪，回中即回正）；右侧线性油门 / 刹车模拟量输出，可切换键盘兼容模式。
