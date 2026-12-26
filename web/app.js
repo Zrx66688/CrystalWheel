@@ -604,13 +604,18 @@ function wrapDeg(d) {
   return ((d + 180) % 360 + 360) % 360 - 180;
 }
 function applyGyroAxes(ax, ay) {
-  // ax / ay：绕设备 X / Y 轴的相对姿态角（度）；按屏幕旋转角换算为视野偏航 / 俯仰
+  // ax / ay：相对校准姿态、绕设备 X / Y 轴的右手法则旋转角（度）
+  //   +ax：设备顶部朝屏幕外（朝用户）倾；+ay：设备右侧朝下倾
+  // 视野语义：手机往右转 → 小球往右；屏幕顶部朝用户倾（低头看地面）→ 小球往下
+  // 即 yaw = 绕「视觉上」轴的正向旋转，pitch = -绕「视觉右」轴的正向旋转
+  // 屏幕各旋转角下视觉右/上轴对应的设备轴（Android remapCoordinateSystem 约定）：
+  //   0°: 右=+X 上=+Y ｜ 90°: 右=+Y 上=-X ｜ 180°: 右=-X 上=-Y ｜ 270°: 右=-Y 上=+X
   const ang = ((screenAngleDeg() % 360) + 360) % 360;
   let yaw, pitch;
-  if (ang === 90) { yaw = ax; pitch = -ay; }
-  else if (ang === 270) { yaw = -ax; pitch = ay; }
-  else if (ang === 180) { yaw = ay; pitch = -ax; }
-  else { yaw = -ay; pitch = ax; }
+  if (ang === 90) { yaw = -ax; pitch = -ay; }
+  else if (ang === 270) { yaw = ax; pitch = ay; }
+  else if (ang === 180) { yaw = -ay; pitch = ax; }
+  else { yaw = ay; pitch = -ax; }
   const s = clamp(+cfg.gyroSens || 1, 0.3, 3);
   gyroLookX = clamp((yaw / GYRO_YAW_SPAN) * s, -1, 1);
   gyroLookY = clamp((pitch / GYRO_PITCH_SPAN) * s, -1, 1);
