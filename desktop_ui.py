@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Phonewheel 掌舵 · 电脑端原生窗口（PySide6）
+"""Crystal Wheel 掌舵 · 电脑端原生窗口（PySide6）
 
 不再依赖浏览器：一个独立的深色桌面窗口，展示配对二维码 / 配对码 / 手机连接状态 /
 实时手柄输出（转向、油门、刹车、按键）与欧卡2 绑定说明，可最小化到系统托盘。
@@ -29,14 +29,14 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBox
                                QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
 
-APP_TITLE = "Phonewheel 掌舵 · 电脑端"
+APP_TITLE = "Crystal Wheel 掌舵 · 电脑端"
 
 TUTORIAL_HTML = """
 <div style="line-height:170%">
 <b style="color:#ffa1d6;font-size:14px">快速上手</b><br>
-1. 先在电脑上启动 <b>Phonewheel</b>，再打开<b>欧卡2</b>（虚拟 Xbox 360 手柄需在游戏启动前就位）。<br>
-2. 手机与电脑连同一个 Wi-Fi：安装 <b>Phonewheel.apk</b> 打开会自动搜到本电脑，输入配对码即可（只需配对一次，以后自动连接、全屏横屏驾驶）；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」）。<br>
-3. 手柄会自动切换为 Phonewheel 虚拟手柄，直接进游戏即可，退出本程序自动还原存档。<br>
+1. 先在电脑上启动 <b>Crystal Wheel</b>，再打开<b>欧卡2</b>（虚拟 Xbox 360 手柄需在游戏启动前就位）。<br>
+2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 打开会自动搜到本电脑，输入配对码即可（只需配对一次，以后自动连接、全屏横屏驾驶）；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」）。<br>
+3. 手柄会自动切换为 Crystal Wheel 虚拟手柄，直接进游戏即可，退出本程序自动还原存档。<br>
 4. 若某项功能没反应：在欧卡2「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。<br><br>
 
 <b style="color:#ffa1d6;font-size:14px">界面操作</b><br>
@@ -124,10 +124,10 @@ def _app_icon() -> QIcon:
     cands = []
     base = getattr(sys, "_MEIPASS", None)
     if base:
-        cands.append(os.path.join(base, "Phonewheel.ico"))
+        cands.append(os.path.join(base, "CrystalWheel.ico"))
         cands.append(os.path.join(base, "PocketWheel.ico"))
     here = os.path.dirname(os.path.abspath(__file__))
-    cands += [os.path.join(here, "Phonewheel.ico"), os.path.join(here, "PocketWheel.ico"),
+    cands += [os.path.join(here, "CrystalWheel.ico"), os.path.join(here, "PocketWheel.ico"),
               os.path.join(here, "app.ico")]
     for p in cands:
         if os.path.isfile(p):
@@ -528,7 +528,7 @@ class MainWindow(QMainWindow):
 
     def _show_tutorial(self) -> None:
         dlg = QDialog(self)
-        dlg.setWindowTitle("Phonewheel 使用教程")
+        dlg.setWindowTitle("Crystal Wheel 使用教程")
         dlg.setStyleSheet(
             "QDialog{background:#0a0709}"
             "QScrollArea{background:transparent;border:none}"
@@ -558,12 +558,12 @@ class MainWindow(QMainWindow):
 
     def _show_donate(self) -> None:
         dlg = QDialog(self)
-        dlg.setWindowTitle("支持作者 · Phonewheel")
+        dlg.setWindowTitle("支持作者 · Crystal Wheel")
         dlg.setStyleSheet("QDialog{background:#0a0709}QLabel{color:#dccbd4}")
         dlg.resize(620, 500)
         lay = QVBoxLayout(dlg)
         lay.setContentsMargins(18, 16, 18, 14)
-        tip = QLabel("如果 Phonewheel 帮到你了，欢迎扫码支持一下（微信 / 支付宝，自愿打赏）")
+        tip = QLabel("如果 Crystal Wheel 帮到你了，欢迎扫码支持一下（微信 / 支付宝，自愿打赏）")
         tip.setWordWrap(True)
         tip.setStyleSheet("color:#f8eef4;font-size:13px;margin-bottom:6px")
         lay.addWidget(tip)
@@ -601,7 +601,7 @@ class MainWindow(QMainWindow):
     def _ui_settings_path(self) -> Path:
         base = getattr(self.srv, "DATA_DIR", None)
         if not base:
-            base = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "Phonewheel"
+            base = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "Crystal Wheel"
         return Path(base) / "settings.json"
 
     def _load_ui_settings(self) -> dict:
@@ -651,7 +651,7 @@ class MainWindow(QMainWindow):
         if tag and tag == self._ui_settings.get("dismissed_update_tag"):
             return
         mb = QMessageBox(self)
-        mb.setWindowTitle("Phonewheel 新版本提醒")
+        mb.setWindowTitle("Crystal Wheel 新版本提醒")
         mb.setIcon(QMessageBox.Icon.Information)
         mb.setText("发现新版本 %s（当前 %s）" % (tag, res.get("local_tag") or self._local_tag()))
         mb.setInformativeText((res.get("detail") or "") + "\n\n是否现在打开下载页？")
@@ -667,7 +667,7 @@ class MainWindow(QMainWindow):
 
     def _open_update_page(self, url: str = "") -> None:
         target = url or (update_check.RELEASE_URL if update_check else
-                         "https://github.com/Zrx66688/Phonewheel/releases/latest")
+                         "https://github.com/Zrx66688/CrystalWheel/releases/latest")
         try:
             webbrowser.open(target)
         except Exception:
@@ -675,7 +675,7 @@ class MainWindow(QMainWindow):
 
     def _show_settings(self) -> None:
         dlg = QDialog(self)
-        dlg.setWindowTitle("设置 · Phonewheel")
+        dlg.setWindowTitle("设置 · Crystal Wheel")
         dlg.setStyleSheet("QDialog{background:#0a0709}QLabel{color:#dccbd4}"
                           "QCheckBox{color:#dccbd4;font-size:12.5px}"
                           "QPushButton#checkUpdBtn{background:rgba(255,161,214,.14);"
@@ -781,7 +781,7 @@ class MainWindow(QMainWindow):
         if apk_hint:
             text += "\n\n" + apk_hint
         mb = QMessageBox(self)
-        mb.setWindowTitle("Phonewheel 检查更新")
+        mb.setWindowTitle("Crystal Wheel 检查更新")
         mb.setIcon(QMessageBox.Icon.Information if res.get("ok") else QMessageBox.Icon.Warning)
         mb.setText(text)
         mb.setStandardButtons(QMessageBox.StandardButton.Close)
@@ -996,7 +996,7 @@ def run(args, srv) -> int:
     """启动原生窗口 + 后台 asyncio 服务线程。args 为 server.py 的命令行参数。"""
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName("Phonewheel")
+    app.setApplicationName("Crystal Wheel")
     app.setStyle("Fusion")
     app.setFont(QFont("Microsoft YaHei UI", 10))
 
@@ -1057,7 +1057,7 @@ def run(args, srv) -> int:
     # 服务线程异常退出时提示（不影响正常使用）
     def check_dead() -> None:
         if holder["done"] and holder["error"] and not win._quitting:
-            QMessageBox.critical(win, "Phonewheel", str(holder["error"]))
+            QMessageBox.critical(win, "Crystal Wheel", str(holder["error"]))
             win._do_quit()
 
     guard = QTimer()

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Phonewheel · 掌舵 —— 手机变电脑游戏方向盘（电脑端服务）
+Crystal Wheel · 掌舵 —— 手机变电脑游戏方向盘（电脑端服务）
 
 原理：
   手机浏览器 / App（HTTPS 页面）提供左下角虚拟方向盘转向 + 右下角线性踏板，
@@ -45,33 +45,37 @@ try:
 except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
     update_check = None
 
-APP_NAME = "Phonewheel"
-OLD_APP_NAME = "PocketWheel"
+APP_NAME = "Crystal Wheel"
+OLD_APP_NAMES = ("Phonewheel", "PocketWheel")
 FROZEN = bool(getattr(sys, "frozen", False))
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 
 
 def _data_dir() -> Path:
-    """数据目录：%LOCALAPPDATA%/Phonewheel；首次运行自动从旧版 PocketWheel 迁移配对码与证书。"""
+    """数据目录：%LOCALAPPDATA%/Crystal Wheel；首次运行自动从旧版 Phonewheel / PocketWheel 迁移配对码与证书。"""
     base = os.environ.get("LOCALAPPDATA") or str(Path.home())
     d = Path(base) / APP_NAME
-    old = Path(base) / OLD_APP_NAME
     try:
-        if not d.exists() and old.is_dir():
+        if not d.exists():
             import shutil
-            d.mkdir(parents=True, exist_ok=True)
-            for name in ("pair.txt",):
+            for old_name in OLD_APP_NAMES:
+                old = Path(base) / old_name
+                if not old.is_dir():
+                    continue
+                d.mkdir(parents=True, exist_ok=True)
+                for name in ("pair.txt",):
+                    try:
+                        if (old / name).is_file() and not (d / name).exists():
+                            shutil.copy2(old / name, d / name)
+                    except Exception:
+                        pass
                 try:
-                    if (old / name).is_file():
-                        shutil.copy2(old / name, d / name)
+                    if (old / "certs").is_dir() and not (d / "certs").exists():
+                        shutil.copytree(old / "certs", d / "certs")
                 except Exception:
                     pass
-            try:
-                if (old / "certs").is_dir():
-                    shutil.copytree(old / "certs", d / "certs")
-            except Exception:
-                pass
+                break
     except Exception:
         pass
     try:
@@ -86,8 +90,10 @@ CERT_DIR = DATA_DIR / "certs"
 LOG_FILE = DATA_DIR / (APP_NAME + ".log")
 PAIR_FILE = DATA_DIR / "pair.txt"
 DISCOVERY_PORT = 47777  # 手机 App 局域网自动发现端口（UDP）
-DISCOVERY_PROBE = "PHONEWHEEL_DISCOVER"
-DISCOVERY_PROBE_OLD = "POCKETWHEEL_DISCOVER"
+DISCOVERY_PROBE = "CRYSTALWHEEL_DISCOVER"
+# 兼容旧版手机 App 的局域网发现探测（仅用于协议过渡，界面不再显示旧名称）
+DISCOVERY_PROBE_OLD = "PHONEWHEEL_DISCOVER"
+DISCOVERY_PROBE_LEGACY = "POCKETWHEEL_DISCOVER"
 
 
 def load_or_create_pair(override: str = "") -> str:
@@ -2148,7 +2154,9 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
         if probe == DISCOVERY_PROBE.encode("ascii"):
             app_id = APP_NAME
         elif probe == DISCOVERY_PROBE_OLD.encode("ascii"):
-            app_id = OLD_APP_NAME   # 兼容旧版手机 App
+            app_id = "Phonewheel"   # 兼容已安装的旧版手机 App
+        elif probe == DISCOVERY_PROBE_LEGACY.encode("ascii"):
+            app_id = "PocketWheel"  # 兼容更早期手机 App
         else:
             return
         info = json.dumps({
@@ -2222,7 +2230,7 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
         out(f"  车辆仪表   : {tele_msg}")
     out("-" * 62)
     out("  1. 手机和电脑连接同一个 Wi-Fi")
-    out("  2. 手机上打开 Phonewheel App：会自动搜到本电脑，输入配对码即可")
+    out("  2. 手机上打开 Crystal Wheel App：会自动搜到本电脑，输入配对码即可")
     out("     首次配对后自动记住，以后打开 App 直接进入驾驶界面")
     out("  3. 配对码已固定保存，重启本程序后手机不用重新配对")
     out("  4. Windows 防火墙弹窗请点「允许访问（专用网络）」")
@@ -2270,7 +2278,7 @@ def main() -> int:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
-    ap = argparse.ArgumentParser(description="Phonewheel 电脑端：手机变欧卡2方向盘")
+    ap = argparse.ArgumentParser(description="Crystal Wheel 电脑端：手机变欧卡2方向盘")
     ap.add_argument("--port", type=int, default=8443, help="手机端 HTTPS 端口（默认 8443）")
     ap.add_argument("--panel-port", type=int, default=8080, help="电脑端面板端口（默认 8080，仅绑定本机）")
     ap.add_argument("--ip", default="", help="指定本机局域网 IP（多网卡时手动指定）")
@@ -2300,7 +2308,7 @@ PANEL_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Phonewheel · 电脑端</title>
+<title>Crystal Wheel · 电脑端</title>
 <style>
 :root{
   --bg:#0a0709; --card:#140c11; --card2:#110a0e; --line:#3a2232;
@@ -2381,7 +2389,7 @@ td:last-child{color:#e0d0d8}
 <body>
 <div class="wrap">
   <header>
-    <div class="logo">PHONE<b>WHEEL</b><small>掌舵 · 电脑端</small></div>
+    <div class="logo">CRYSTAL<b>WHEEL</b><small>掌舵 · 电脑端</small></div>
     <div class="hright">
       <div id="badge" class="badge"><span class="dot"></span><span id="badgeText">等待手机连接</span></div>
       <button class="copy" id="tutBtn">使用教程</button>
@@ -2422,8 +2430,8 @@ td:last-child{color:#e0d0d8}
     <h3>快速上手</h3>
     <div class="steps">
       1. 先启动本程序，再打开欧卡2（虚拟 Xbox 360 手柄需在游戏启动前就位）。<br>
-      2. 手机与电脑连同一个 Wi-Fi：安装 <b>Phonewheel.apk</b> 后打开会自动搜到本电脑，输入上面的配对码连接一次，以后每次打开 App 自动连、全屏横屏驾驶；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」即可，仅一次）。<br>
-      3. 欧卡2 → <b>选项 → 控制器</b> → 选择 <code>Xbox 360 手柄（XInput）</code>（手柄会自动切换为 Phonewheel 虚拟手柄，退出程序自动还原，直接进游戏即可；若启动本程序时欧卡2 已在运行，重启游戏后生效）。<br>
+      2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 后打开会自动搜到本电脑，输入上面的配对码连接一次，以后每次打开 App 自动连、全屏横屏驾驶；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」即可，仅一次）。<br>
+      3. 欧卡2 → <b>选项 → 控制器</b> → 选择 <code>Xbox 360 手柄（XInput）</code>（手柄会自动切换为 Crystal Wheel 虚拟手柄，退出程序自动还原，直接进游戏即可；若启动本程序时欧卡2 已在运行，重启游戏后生效）。<br>
       4. 若某项功能没反应：在「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。<br>
       5. 手机端横握进入驾驶界面：左下角方向盘转向，方向盘左右两侧为左转灯（LB）/ 右转灯（RB），方向盘正上方与右侧「视野」对称的位置固定四个常用键（大灯 / 车道保持 / 喇叭 / 视角）；右下角踏板油门 / 刹车，油门上方滑块换挡（默认 N 空挡，与游戏内实际挡位自动同步），挡位左侧「－ / ＋」定速巡航，上方触控板控制视野，中央为车辆仪表盘和固定两行的功能按键（默认最后两格空位可自定义名字和键盘按键，小屏自动收起次要按键）。<br>
       6. 功能按键默认走欧卡2 键盘快捷键：双闪 F、雨刷 P、喇叭 H、手刹 空格、视角 9、大灯 L、短亮远光 J、爆闪灯 O、车道保持 Num0（小键盘 0）、ACC 巡航 C、换挡 右 Shift / 右 Ctrl、定速 Page Up / Page Down，需让游戏窗口保持焦点；键位不同可在手机端「设置 → 功能按键」把每个功能改成你游戏里的实际按键，中央两个空位可自定义名字与按键，并可添加自定义文字按键；同一页点「调整按键顺序」还能自由排列中央网格每个按键（空位、功能键与自定义按键）的位置，方向盘上方四键位置固定；小屏设备会自动收起次要按键，配置不丢失。<br>
@@ -2496,7 +2504,7 @@ document.getElementById("tutClose").addEventListener("click", () => { document.g
 document.getElementById("tutModal").addEventListener("click", (e) => { if (e.target.id === "tutModal") e.target.classList.remove("show"); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.getElementById("tutModal").classList.remove("show"); });
 document.getElementById("quit").addEventListener("click", async () => {
-  if (!confirm("退出 Phonewheel？退出后手机将断开连接。")) return;
+  if (!confirm("退出 Crystal Wheel？退出后手机将断开连接。")) return;
   try { await fetch("/api/shutdown", {method: "POST"}); } catch (e) {}
   document.getElementById("badgeText").textContent = "已退出 · 可关闭本页";
 });

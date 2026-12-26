@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Phonewheel 版本更新检查。
+"""Crystal Wheel 版本更新检查。
 
 区分两种情况：
 1. 作者发布了新的 Release（tag 比本程序内置版本更高）：启动时主动提醒更新；
 2. 仅在同一个 Release 里原地替换 exe / apk 附件：启动时不提醒，只有玩家手动点
-   「检查更新」才显示有更新，并明确提示手机端是否需要重装 Phonewheel.apk。
+   「检查更新」才显示有更新，并明确提示手机端是否需要重装 CrystalWheel.apk。
 
 使用 GitHub 官方公开 API 的 releases/latest，不依赖第三方服务。
 """
@@ -18,18 +18,18 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-REPO = "Zrx66688/Phonewheel"
+REPO = "Zrx66688/CrystalWheel"
 API_URL = "https://api.github.com/repos/%s/releases/latest" % REPO
 RELEASE_URL = "https://github.com/%s/releases/latest" % REPO
-EXE_NAME = "Phonewheel.exe"
-APK_NAME = "Phonewheel.apk"
+EXE_NAME = "CrystalWheel.exe"
+APK_NAME = "CrystalWheel.apk"
 
 # 本程序构建时的基线（随 exe 一起打包，原地迭代更新附件时由发布脚本同步维护）
 BASELINE = {
     "tag": "v1.8",
-    "apk_digest": "sha256:61fdc34a6b0cec2ebcf34f1c7549d02094ef3214afdacd430be94247a947ef81",
+    "apk_digest": "sha256:e53d1dd13ac58b8db03a0ecdb1bc00fe9fb7fffa6d4d8bae87ab42b842bb34ec",
     "apk_size": 111464,
-    "apk_version_code": 9,
+    "apk_version_code": 10,
     "apk_version_name": "1.8",
 }
 
@@ -79,7 +79,7 @@ def _fetch_release(timeout: float = 4.5) -> dict:
         API_URL,
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "Phonewheel-Updater/1.0",
+            "User-Agent": "CrystalWheel-Updater/1.0",
         },
     )
     with opener.open(req, timeout=timeout) as resp:
@@ -186,30 +186,30 @@ def check(timeout: float = 4.5) -> dict:
         out["title"] = "已是最新版本（%s）" % local_tag
 
     if not out["has_update"]:
-        lines.append("· 电脑端：Phonewheel.exe 已是最新，无需更换。")
-        lines.append("· 手机端：Phonewheel.apk 无需重装，界面与功能会自动从电脑同步。")
+        lines.append("· 电脑端：CrystalWheel.exe 已是最新，无需更换。")
+        lines.append("· 手机端：CrystalWheel.apk 无需重装，界面与功能会自动从电脑同步。")
         lines.append("打开下载页可查看版本说明与历史安装包。")
     else:
         if out["exe_update"]:
-            lines.append("· 电脑端：有新的 Phonewheel.exe，请重新下载并替换当前程序。")
+            lines.append("· 电脑端：有新的 CrystalWheel.exe，请重新下载并替换当前程序。")
         elif exe_same is True:
-            lines.append("· 电脑端：Phonewheel.exe 已是最新，无需更换。")
+            lines.append("· 电脑端：CrystalWheel.exe 已是最新，无需更换。")
         else:
             lines.append("· 电脑端：新版本 %s 已发布，可前往下载页获取。" % remote_tag)
         if out["apk_update"]:
-            lines.append("· 手机端：Phonewheel.apk 有更新，需要重新安装手机 APK。")
+            lines.append("· 手机端：CrystalWheel.apk 有更新，需要重新安装手机 APK。")
         else:
-            lines.append("· 手机端：Phonewheel.apk 无需重装，界面与功能会自动从电脑同步。")
+            lines.append("· 手机端：CrystalWheel.apk 无需重装，界面与功能会自动从电脑同步。")
 
     out["detail"] = "\n".join(lines)
     if out["apk_update"]:
         old_ver = str(base.get("apk_version_name") or "")
         out["apk_hint"] = (
-            "手机重装提醒：请下载新的 Phonewheel.apk 覆盖安装（当前随包版本 %s）。"
+            "手机重装提醒：请下载新的 CrystalWheel.apk 覆盖安装（当前随包版本 %s）。"
             "若只是界面/按键功能更新而没有重装 APK，手机端会自动加载电脑上的新界面；"
             "只有 APK 本身变化时（如连接、传感器、全屏等原生功能）才需要重装。" % old_ver
             if old_ver else
-            "手机重装提醒：请下载新的 Phonewheel.apk 覆盖安装。"
+            "手机重装提醒：请下载新的 CrystalWheel.apk 覆盖安装。"
         )
     else:
         out["apk_hint"] = "手机端无需重装 APK：本次变化会自动同步到手机界面。"

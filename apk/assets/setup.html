@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>Phonewheel · 连接电脑</title>
+<title>Crystal Wheel · 连接电脑</title>
 <style>
 :root{
   --bg:#0a0709; --panel:#140c11; --panel2:#110a0e; --line:#3a2232;
@@ -213,7 +213,7 @@ body{
         <circle cx="64" cy="64" r="2.8" fill="#ffc4e4"/>
       </svg>
     </div>
-    <div class="bname">PHONE<b>WHEEL</b></div>
+    <div class="bname">CRYSTAL<b>WHEEL</b></div>
     <div class="bsub">掌 舵 · 手 机 端</div>
     <div class="btag">手机变方向盘 · 欧卡2 专用</div>
   </div>
@@ -244,7 +244,7 @@ body{
     <button class="go" id="go" type="button">开 始 驾 驶</button>
 
     <div class="hint">
-      电脑端 <b>Phonewheel.exe</b> 面板上能看到<b>配对码</b>，地址会自动填入。<br>
+      电脑端 <b>CrystalWheel.exe</b> 面板上能看到<b>配对码</b>，地址会自动填入。<br>
       只需配对一次，以后打开 App 自动连接。
     </div>
   </div>
@@ -269,9 +269,9 @@ body{
         <div class="tut-pane active" data-step="0">
           <div class="tut-pane-h"><span class="tut-no">01</span>快速上手</div>
           <ol class="tut-list">
-            <li>先在电脑上启动 <b>Phonewheel</b>，再打开<b>欧卡2</b>（虚拟手柄需在游戏启动前就位）。</li>
+            <li>先在电脑上启动 <b>Crystal Wheel</b>，再打开<b>欧卡2</b>（虚拟手柄需在游戏启动前就位）。</li>
             <li>手机与电脑连同一个 Wi-Fi，打开 App 配对（只需一次，之后自动连接）；横握手机进入驾驶界面。</li>
-            <li>手柄会自动切换为 Phonewheel 虚拟 Xbox 360 手柄，直接进游戏即可；退出本程序自动还原存档。</li>
+            <li>手柄会自动切换为 Crystal Wheel 虚拟 Xbox 360 手柄，直接进游戏即可；退出本程序自动还原存档。</li>
             <li>若某项功能在游戏里没反应：在欧卡2「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。</li>
           </ol>
         </div>
@@ -399,7 +399,7 @@ body{
   };
 
   function submit() {
-    if (!hasBridge) { setErr('请在 Phonewheel App 中打开'); return; }
+    if (!hasBridge) { setErr('请在 Crystal Wheel App 中打开'); return; }
     const addr = addrEl.value.trim();
     const code = codeEl.value.trim().toUpperCase();
     if (!addr) { setErr('请填写电脑地址（点上方搜到的电脑可自动填入）'); addrEl.focus(); return; }
@@ -477,7 +477,7 @@ body{
   if (tutOv) tutOv.addEventListener('click', (e) => { if (e.target === tutOv) closeTutorial(); });
 
   if (!hasBridge) {
-    setStatus('bad', '请在 Phonewheel App 中使用（当前像在普通浏览器里打开）');
+    setStatus('bad', '请在 Crystal Wheel App 中使用（当前像在普通浏览器里打开）');
   } else {
     setStatus('searching', '正在搜索同一 Wi-Fi 下的电脑…');
     discover();

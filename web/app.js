@@ -1,4 +1,4 @@
-/* Phonewheel · 掌舵 —— 手机端控制逻辑（左下虚拟方向盘 + 右下线性踏板 + 中央仪表盘 + 视野触控板） */
+/* Crystal Wheel · 掌舵 —— 手机端控制逻辑（左下虚拟方向盘 + 右下线性踏板 + 中央仪表盘 + 视野触控板） */
 (() => {
 'use strict';
 
@@ -2186,7 +2186,7 @@ async function checkUpdates() {
     if (apk) apk.textContent = d.apk_hint || '';
     if (ver) {
       ver.textContent = '当前版本 ' + (d.local_tag || 'v1.8');
-      ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/Phonewheel/releases/latest';
+      ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';
     }
   } catch (e) {
     if (status) status.textContent = '网络不可用，暂时无法检查更新';
@@ -2253,7 +2253,7 @@ function bindSettings() {
   if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', checkUpdates);
   const updOpenBtn = $('updOpenBtn');
   if (updOpenBtn) updOpenBtn.addEventListener('click', () => {
-    const url = $('updVer').dataset.url || 'https://github.com/Zrx66688/Phonewheel/releases/latest';
+    const url = $('updVer').dataset.url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';
     try { window.open(url, '_blank', 'noopener'); } catch (e) {}
   });
 

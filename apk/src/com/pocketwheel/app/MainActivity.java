@@ -46,15 +46,18 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Phonewheel 掌舵 · 手机端
+ * Crystal Wheel 掌舵 · 手机端
  * WebView 全屏容器：加载电脑端下发的控制页面（横向锁定、沉浸式全屏、常亮）。
  * 首次使用显示配对页（assets/setup.html）：局域网 UDP 自动搜索电脑，输入配对码后记住，
  * 以后打开 App 直接进入驾驶界面。
  */
 public class MainActivity extends Activity {
-    private static final String TAG = "Phonewheel";
+    private static final String TAG = "CrystalWheel";
     private static final int DISCOVERY_PORT = 47777;
-    private static final String PROBE = "PHONEWHEEL_DISCOVER";
+    private static final String PROBE = "CRYSTALWHEEL_DISCOVER";
+    // 兼容旧版电脑端的发现探测（仅用于协议过渡，界面不再显示旧名称）
+    private static final String PROBE_OLD = "PHONEWHEEL_DISCOVER";
+    private static final String PROBE_LEGACY = "POCKETWHEEL_DISCOVER";
     private static final String SETUP_URL = "file:///android_asset/setup.html";
     private static final int DEFAULT_PORT = 8443;
 
@@ -205,7 +208,7 @@ public class MainActivity extends Activity {
         if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this)
                 .setTitle("连接不上电脑")
-                .setMessage("请确认：\n· 电脑端 Phonewheel.exe 已启动\n· 手机和电脑在同一个 Wi-Fi\n· Windows 防火墙已允许 Phonewheel 访问专用网络")
+                .setMessage("请确认：\n· 电脑端 CrystalWheel.exe 已启动\n· 手机和电脑在同一个 Wi-Fi\n· Windows 防火墙已允许 Crystal Wheel 访问专用网络")
                 .setPositiveButton("重试", (d, w) -> openSavedOrSetup())
                 .setNeutralButton("重新配对", (d, w) -> {
                     prefs.edit().remove("code").remove("ip").apply();
@@ -273,7 +276,11 @@ public class MainActivity extends Activity {
                 sock = new DatagramSocket();
                 sock.setBroadcast(true);
                 sock.setSoTimeout(250);
-                byte[] probe = PROBE.getBytes(StandardCharsets.UTF_8);
+                byte[][] probes = new byte[][] {
+                        PROBE.getBytes(StandardCharsets.UTF_8),
+                        PROBE_OLD.getBytes(StandardCharsets.UTF_8),
+                        PROBE_LEGACY.getBytes(StandardCharsets.UTF_8)
+                };
 
                 Set<String> targets = new HashSet<>();
                 targets.add("255.255.255.255");
@@ -288,11 +295,13 @@ public class MainActivity extends Activity {
                 }
 
                 for (int round = 0; round < 2; round++) {
-                    for (String t : targets) {
-                        try {
-                            sock.send(new DatagramPacket(probe, probe.length,
-                                    InetAddress.getByName(t), DISCOVERY_PORT));
-                        } catch (Exception ignored) {
+                    for (byte[] probe : probes) {
+                        for (String t : targets) {
+                            try {
+                                sock.send(new DatagramPacket(probe, probe.length,
+                                        InetAddress.getByName(t), DISCOVERY_PORT));
+                            } catch (Exception ignored) {
+                            }
                         }
                     }
                 }
@@ -306,7 +315,8 @@ public class MainActivity extends Activity {
                         String txt = new String(r.getData(), r.getOffset(), r.getLength(), StandardCharsets.UTF_8);
                         JSONObject o = new JSONObject(txt);
                         String appId = o.optString("app");
-                        if (!"Phonewheel".equals(appId) && !"PocketWheel".equals(appId)) continue;
+                        if (!"Crystal Wheel".equals(appId) && !"CrystalWheel".equals(appId)
+                                && !"Phonewheel".equals(appId) && !"PocketWheel".equals(appId)) continue;
                         String ip = o.optString("ip", "");
                         if (ip.isEmpty()) ip = r.getAddress().getHostAddress();
                         int port = o.optInt("https_port", DEFAULT_PORT);

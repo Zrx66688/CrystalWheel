@@ -1,4 +1,4 @@
-# Phonewheel · 掌舵
+# Crystal Wheel · 掌舵
 
 把手机变成电脑游戏方向盘：手机端提供虚拟方向盘、线性踏板和自定义按键，通过局域网 HTTPS / WebSocket 把操作实时发给电脑端，电脑端用 ViGEmBus 虚拟 Xbox 360 手柄（XInput）输出给游戏。
 
@@ -36,7 +36,7 @@ python server.py
 启动后电脑端会显示配对码与二维码。手机有两种用法：
 
 1. **浏览器直接打开**：访问面板显示的 `https://<电脑局域网IP>:8443/?p=<配对码>`（自签名证书需点「继续访问」）。
-2. **安装 Android App**：用 `apk/` 下的源码构建 `Phonewheel.apk`（仅负责配对，驾驶页仍由电脑端实时下发）。
+2. **安装 Android App**：用 `apk/` 下的源码构建 `CrystalWheel.apk`（仅负责配对，驾驶页仍由电脑端实时下发）。
 
 首次使用建议：**先启动本程序，再启动欧卡2**，让虚拟手柄在游戏启动前就位；仪表遥测插件 `scs-telemetry.dll` 会由程序自动安装到游戏 `bin/win_x64/plugins/`，首次需重启一次游戏。
 
@@ -57,8 +57,8 @@ python server.py
 
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --noconsole --clean --name Phonewheel --icon Phonewheel.ico \
-  --add-data "web;web" --add-data "scs-telemetry.dll;." --add-data "Phonewheel.ico;." \
+pyinstaller --onefile --noconsole --clean --name CrystalWheel --icon CrystalWheel.ico \
+  --add-data "web;web" --add-data "scs-telemetry.dll;." --add-data "CrystalWheel.ico;." \
   --hidden-import desktop_ui --collect-all vgamepad server.py
 ```
 
@@ -90,7 +90,7 @@ java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release \
 ├── server.py               # 电脑端服务：HTTPS/WSS、虚拟手柄、遥测、存档自动切换
 ├── desktop_ui.py           # PySide6 桌面端窗口与系统托盘
 ├── requirements.txt        # Python 依赖
-├── Phonewheel.ico          # 程序图标
+├── CrystalWheel.ico          # 程序图标
 ├── scs-telemetry.dll       # SCS 遥测插件（程序自动安装到游戏）
 ├── web/                    # 手机驾驶页（由电脑端下发）
 │   ├── index.html
@@ -111,7 +111,7 @@ java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release \
 
 ## 支持作者
 
-如果 Phonewheel 帮到你了，欢迎自愿扫码支持一下（微信 / 支付宝）：
+如果 Crystal Wheel 帮到你了，欢迎自愿扫码支持一下（微信 / 支付宝）：
 
 | 微信支付 | 支付宝 |
 | --- | --- |
