@@ -107,6 +107,16 @@ java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release \
 - 虚拟手柄依赖 [ViGEmBus](https://github.com/ViGEm/ViGEmBus) 与 [vgamepad](https://github.com/leonmass/vgamepad)；HTTPS/WebSocket 服务使用 [aiohttp](https://github.com/aio-libs/aiohttp)（Apache-2.0）。
 - 遥测数据格式参考 [SCS Software Telemetry SDK](https://modding.scssoft.com/wiki/Documentation/Engine/SDK/Telemetry)。
 
+## 支持作者
+
+如果 Phonewheel 帮到你了，欢迎自愿扫码支持一下（微信 / 支付宝）：
+
+| 微信支付 | 支付宝 |
+| --- | --- |
+| ![微信收款码](web/donate-wechat.png) | ![支付宝收款码](web/donate-alipay.jpg) |
+
+电脑端面板右上角「支持作者」、手机端「设置 → 支持作者」也可直接查看。
+
 ## 许可
 
 本项目代码采用 MIT License，详见 [LICENSE](LICENSE)；第三方组件各自遵循其原许可。

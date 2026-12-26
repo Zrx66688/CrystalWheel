@@ -1810,6 +1810,8 @@ function closeSheets() {
     tut.classList.add('hidden');
     if (tutorialOpen) { tutorialOpen = false; markTutorialSeen(); }
   }
+  const dn = $('donateSheet');
+  if (dn) dn.classList.add('hidden');
 }
 
 function markCustom() {
@@ -1818,6 +1820,8 @@ function markCustom() {
 function bindSettings() {
   $('presetBtn').addEventListener('click', () => openSheet($('presetSheet')));
   $('settingsBtn').addEventListener('click', () => openSheet($('settingsSheet')));
+  const donateBtn = $('donateBtn');
+  if (donateBtn) donateBtn.addEventListener('click', () => openSheet($('donateSheet')));
   $('mask').addEventListener('click', closeSheets);
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheets));
   $('saveCfg').addEventListener('click', () => { saveCfg(); closeSheets(); toast('设置已保存'); });

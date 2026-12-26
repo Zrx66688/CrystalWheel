@@ -1934,7 +1934,8 @@ async def watchdog(hub: Hub) -> None:
 
 # ---------------- 静态文件（手机端页面） ----------------
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-        ".js": "application/javascript; charset=utf-8", ".json": "application/json"}
+        ".js": "application/javascript; charset=utf-8", ".json": "application/json",
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 
 
 async def index_handler(request: web.Request) -> web.StreamResponse:

@@ -562,6 +562,13 @@ button{font-family:inherit}
 .preset-sheet{width:min(880px,94vw)}
 .set-sheet{width:min(1040px,95vw)}
 .tut-sheet{width:min(1080px,96vw)}
+.donate-sheet{width:min(560px,94vw)}
+.donate-body{text-align:center}
+.donate-tip{margin:4px 0 12px;font-size:13px;color:var(--text)}
+.donate-grid{display:flex;justify-content:center;gap:20px;flex-wrap:wrap}
+.donate-item{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px}
+.donate-item img{width:min(190px,36vw);max-height:44dvh;object-fit:contain;background:#fff;border-radius:12px;padding:4px}
+.donate-item figcaption{font-size:12px;color:var(--pink);font-weight:700}
 .sheet-head{
   flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:11px 16px 10px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.015);

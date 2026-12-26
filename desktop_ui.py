@@ -14,6 +14,7 @@ import threading
 import time
 import traceback
 import webbrowser
+from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter,
@@ -319,6 +320,11 @@ class MainWindow(QMainWindow):
         self.badge.setObjectName("badge")
         bar.addWidget(self.badge)
 
+        btn_donate = QPushButton("支持作者")
+        btn_donate.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_donate.clicked.connect(self._show_donate)
+        bar.addWidget(btn_donate)
+
         btn_quit = QPushButton("退出程序")
         btn_quit.setObjectName("quitBtn")
         btn_quit.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -529,6 +535,47 @@ class MainWindow(QMainWindow):
         btn_close.clicked.connect(dlg.accept)
         row.addWidget(btn_close)
         lay.addLayout(row)
+        dlg.exec()
+
+    def _show_donate(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("支持作者 · Phonewheel")
+        dlg.setStyleSheet("QDialog{background:#0a0709}QLabel{color:#dccbd4}")
+        dlg.resize(620, 500)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(18, 16, 18, 14)
+        tip = QLabel("如果 Phonewheel 帮到你了，欢迎扫码支持一下（微信 / 支付宝，自愿打赏）")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color:#f8eef4;font-size:13px;margin-bottom:6px")
+        lay.addWidget(tip)
+        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        for label, fname in (("微信支付", "web/donate-wechat.png"), ("支付宝", "web/donate-alipay.jpg")):
+            cell = QVBoxLayout()
+            cell.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cap = QLabel(label)
+            cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cap.setStyleSheet("color:#ffa1d6;font-size:13px;font-weight:700")
+            cell.addWidget(cap)
+            img = QLabel()
+            p = root / fname
+            if p.is_file():
+                pix = QPixmap(str(p))
+                img.setPixmap(pix.scaledToWidth(240, Qt.TransformationMode.SmoothTransformation))
+            else:
+                img.setText(f"缺少图片：{fname}")
+            img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cell.addWidget(img)
+            row.addLayout(cell)
+        lay.addLayout(row, 1)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        btn_close = QPushButton("关闭")
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close.clicked.connect(dlg.accept)
+        foot.addWidget(btn_close)
+        lay.addLayout(foot)
         dlg.exec()
 
     # ---------------- 托盘 ----------------
@@ -743,12 +790,12 @@ def run(args, srv) -> int:
     hub = srv.Hub()
     if os.environ.get("PW_UI_DEMO"):
         # 仅用于离线截图自检
-        hub.ip = "192.168.1.10"
+        hub.ip = "192.168.31.94"
         hub.pair = "AF5C24"
         hub.https_port = 8443
         hub.connected = True
         hub.last_seen = time.monotonic() + 60
-        hub.phone_addr = "192.168.1.20"
+        hub.phone_addr = "192.168.31.88"
         hub.pad.lx = 0.38
         hub.pad.thr = 0.74
         hub.pad.brk = 0.0
