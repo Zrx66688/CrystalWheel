@@ -625,8 +625,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _local_tag() -> str:
         if update_check is not None:
-            return str(update_check.baseline().get("tag") or "v1.7")
-        return "v1.7"
+            return str(update_check.baseline().get("tag") or "v1.8")
+        return "v1.8"
 
     def _startup_check_async(self) -> None:
         if update_check is None or self._quitting:

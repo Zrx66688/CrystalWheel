@@ -26,7 +26,7 @@ APK_NAME = "Phonewheel.apk"
 
 # 本程序构建时的基线（随 exe 一起打包，原地迭代更新附件时由发布脚本同步维护）
 BASELINE = {
-    "tag": "v1.7",
+    "tag": "v1.8",
     "apk_digest": "sha256:61fdc34a6b0cec2ebcf34f1c7549d02094ef3214afdacd430be94247a947ef81",
     "apk_size": 111464,
     "apk_version_code": 9,
@@ -105,7 +105,7 @@ def _same_asset(asset: dict | None, digest: str, size: int | None = None) -> boo
 def check(timeout: float = 4.5) -> dict:
     """返回更新检查结果；不会抛异常。"""
     base = baseline()
-    local_tag = str(base.get("tag") or "v1.7")
+    local_tag = str(base.get("tag") or "v1.8")
     out = {
         "ok": False,
         "error": "",

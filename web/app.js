@@ -2185,7 +2185,7 @@ async function checkUpdates() {
     if (detail) detail.textContent = d.detail || '';
     if (apk) apk.textContent = d.apk_hint || '';
     if (ver) {
-      ver.textContent = '当前版本 ' + (d.local_tag || 'v1.7');
+      ver.textContent = '当前版本 ' + (d.local_tag || 'v1.8');
       ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/Phonewheel/releases/latest';
     }
   } catch (e) {
