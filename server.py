@@ -45,6 +45,11 @@ try:
 except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
     update_check = None
 
+try:
+    import ets2_keys
+except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
+    ets2_keys = None
+
 APP_NAME = "Crystal Wheel"
 OLD_APP_NAMES = ("Phonewheel", "PocketWheel")
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -2016,6 +2021,18 @@ async def check_update_handler(request: web.Request) -> web.StreamResponse:
     return web.json_response(data, headers={"Cache-Control": "no-store"})
 
 
+async def ets2_keymap_handler(request: web.Request) -> web.StreamResponse:
+    """读取欧卡2 档案 controls.sii 的按键绑定，返回推荐映射供手机端一键同步。"""
+    if ets2_keys is None:
+        return web.json_response({"ok": False, "reason": "缺少游戏按键读取模块", "map": {}},
+                                 headers={"Cache-Control": "no-store"})
+    try:
+        data = await asyncio.to_thread(ets2_keys.read_game_keymap, DEFAULT_KEYMAP)
+    except Exception as exc:
+        data = {"ok": False, "reason": "读取游戏按键失败：%s" % (exc,), "map": {}, "count": 0, "diff": {}}
+    return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+
 # ---------------- 电脑端面板（仅本机 127.0.0.1） ----------------
 def qr_image(data: str):
     """生成二维码 PIL 图像（不依赖 Qt 图片插件，供桌面端直接转 QImage）。"""
@@ -2227,6 +2244,7 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     https_app.router.add_get("/", index_handler)
     https_app.router.add_get("/ws", ws_handler)
     https_app.router.add_get("/api/check-update", check_update_handler)
+    https_app.router.add_get("/api/ets2-keymap", ets2_keymap_handler)
     https_app.router.add_get("/favicon.ico", favicon)
     https_app.router.add_get("/{name}", web_handler)
 
@@ -2466,7 +2484,7 @@ td:last-child{color:#e0d0d8}
       2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 后打开会自动搜到本电脑，输入上面的配对码连接一次，以后每次打开 App 自动连、全屏横屏驾驶；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」即可，仅一次）。<br>
       3. 欧卡2 → <b>选项 → 控制器</b> → 选择 <code>Xbox 360 手柄（XInput）</code>（手柄会自动切换为 Crystal Wheel 虚拟手柄，退出程序自动还原，直接进游戏即可；若启动本程序时欧卡2 已在运行，重启游戏后生效）。<br>
       4. 若某项功能没反应：在「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。<br>
-      5. 手机端横握进入驾驶界面：左下角方向盘转向，方向盘左右两侧为左转灯（LB）/ 右转灯（RB），方向盘正上方与右侧「视野」对称的位置固定四个常用键（大灯 / 车道保持 / 喇叭 / 视角）；右下角踏板油门 / 刹车，油门上方滑块换挡（默认 N 空挡，与游戏内实际挡位自动同步），挡位左侧「－ / ＋」定速巡航，上方触控板控制视野，中央为车辆仪表盘和固定两行的功能按键（默认最后两格空位可自定义名字和键盘按键，小屏自动收起次要按键）。<br>
+      5. 手机端横握进入驾驶界面：左下角方向盘转向，方向盘左右两侧为左转灯（LB）/ 右转灯（RB），方向盘正上方与右侧「视野」对称的位置固定四个常用键（大灯 / 车道保持 / 喇叭 / 视角）；右下角踏板油门 / 刹车，油门上方滑块换挡（默认 N 空挡，与游戏内实际挡位自动同步），挡位左侧「－ / ＋」定速巡航，上方触控板控制视野，中央为车辆仪表盘和固定两行的功能按键（默认最后两格空位可自定义名字和键盘按键，小屏自动收起次要按键）。程序会自动读取你欧卡2 档案（controls.sii）中实际设置的按键并套用到手机端，改过键也不用逐项对照；可在手机端「设置 → 按键映射」重新同步或恢复默认。<br>
       6. 功能按键默认走欧卡2 键盘快捷键：双闪 F、雨刷 P、喇叭 H、手刹 空格、视角 9、大灯 L、短亮远光 J、爆闪灯 O、车道保持 Num0（小键盘 0）、ACC 巡航 C、换挡 右 Shift / 右 Ctrl、定速 Page Up / Page Down，需让游戏窗口保持焦点；键位不同可在手机端「设置 → 功能按键」把每个功能改成你游戏里的实际按键，中央两个空位可自定义名字与按键，并可添加自定义文字按键；同一页点「调整按键顺序」还能自由排列中央网格每个按键（空位、功能键与自定义按键）的位置，方向盘上方四键位置固定；小屏设备会自动收起次要按键，配置不丢失。<br>
       7. <b>车辆仪表盘与按键状态同步</b>：程序自动把随附的 <code>scs-telemetry.dll</code> 安装到游戏 <code>bin/win_x64/plugins/</code>，首次使用请重启一次欧卡2；进入驾驶后手机中央显示时速 / 转速 / 定速巡航 / 限速 / 油量续航，超过限速时时速表周围亮起红色呼吸光晕，双闪 / 转向灯 / 手刹 / 爆闪灯 / ACC 巡航 / 大灯档位 / 雨刷档位会随游戏内实际状态高亮（大灯显示 关/示宽/近光/远光，雨刷显示 关/间歇/慢/中/快；欧卡2 不提供车道保持数据，显示「—」）。<br>
       8. <b>视野操控</b>：触控板按住拖动 = 右摇杆视角（绝对角度，往哪拖视线就往哪转，拖得越远看得越偏）；手指一松，视线立即按设定的回正速度平滑回到正前方；灵敏度 / 松手回正速度（0.5s / 1s / 2s / 3s / 5s）/ 方向反转可在手机端「设置」里调。视野操控会临时改写存档里的视角 / TrackIR 映射，退出本程序自动还原。

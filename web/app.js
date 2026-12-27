@@ -2240,6 +2240,7 @@ function resetKeymap() {
   activeBtns.delete('lb'); activeBtns.delete('rb');
   activeKeys.delete('lb'); activeKeys.delete('rb');
   send(true);
+  cfg.gameKeysSynced = false;
   cfg.slotLabels = ['', ''];
   const map = Object.assign({}, cfg.keymap);
   cfg.custom.forEach((c) => {
@@ -2250,6 +2251,7 @@ function resetKeymap() {
   saveCfg();
   syncKeymap();
   renderKeymapSheet();
+  updateGameKeyBtn([], '');
   renderActions();
   toast('已恢复默认按键映射');
 }
@@ -2268,6 +2270,81 @@ function syncKeymap() {
   sendKeymap();
   renderLayout();
   updateKeySummary();
+}
+
+/* ---------- 从欧卡2 游戏档案自动读取并同步按键 ---------- */
+let gameKeyAutoTried = false;
+function gameKeyAllowed(action, kid) {
+  return (action === 'lb' || action === 'rb') ? validKeyId(kid) : validKeyboardKeyId(kid);
+}
+function gameKeymapDiff(map) {
+  const out = [];
+  for (const a in map) {
+    if (!(a in DEFAULT_KEYMAP) && !cfg.custom.some((c) => c.id === a)) continue;
+    if (!gameKeyAllowed(a, map[a])) continue;
+    const cur = cfg.keymap[a] || DEFAULT_KEYMAP[a] || '';
+    if (cur !== map[a]) out.push({ a, from: cur, to: map[a] });
+  }
+  return out;
+}
+function updateGameKeyBtn(diff, info) {
+  const btn = $('syncGameKeysBtn'), tip = $('syncGameKeysInfo');
+  if (!btn) return;
+  btn.classList.toggle('has-diff', !!(diff && diff.length));
+  btn.textContent = diff && diff.length
+    ? '⟳ 同步游戏按键（' + diff.length + ' 项不同）'
+    : (cfg.gameKeysSynced ? '✓ 已同步游戏按键 · 点此重新读取' : '⟳ 从游戏档案读取按键');
+  if (tip) tip.textContent = info || '';
+}
+async function fetchGameKeymap() {
+  try {
+    const resp = await fetch('/api/ets2-keymap', { cache: 'no-store' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return await resp.json();
+  } catch (e) {
+    return { ok: false, reason: '读取失败：' + e.message };
+  }
+}
+function applyGameKeymap(map) {
+  let n = 0;
+  for (const a in map) {
+    if (!(a in DEFAULT_KEYMAP) && !cfg.custom.some((c) => c.id === a)) continue;
+    if (!gameKeyAllowed(a, map[a])) continue;
+    if (cfg.keymap[a] !== map[a]) { cfg.keymap[a] = map[a]; n++; }
+  }
+  if (n) { saveCfg(); syncKeymap(); renderKeymapSheet(); }
+  return n;
+}
+async function autoSyncGameKeys() {
+  if (gameKeyAutoTried) return;
+  gameKeyAutoTried = true;
+  const r = await fetchGameKeymap();
+  if (!r || !r.ok) { updateGameKeyBtn([], (r && r.reason) || '未检测到欧卡2 档案'); return; }
+  const diff = gameKeymapDiff(r.map || {});
+  const info = '档案：' + (r.profile || '默认') + ' · 共 ' + (r.count || 0) + ' 项';
+  const userTouched = Object.keys(DEFAULT_KEYMAP).some((a) => cfg.keymap[a] !== DEFAULT_KEYMAP[a]);
+  if (!cfg.gameKeysSynced && !userTouched && diff.length) {
+    const n = applyGameKeymap(r.map);
+    cfg.gameKeysSynced = true; saveCfg();
+    updateGameKeyBtn([], info);
+    toast('已按欧卡2 档案自动同步 ' + n + ' 项按键');
+  } else {
+    updateGameKeyBtn(diff, info + (diff.length ? ' · ' + diff.length + ' 项与当前不同' : ' · 已一致'));
+  }
+}
+async function syncGameKeysClicked() {
+  const r = await fetchGameKeymap();
+  if (!r || !r.ok) { toast((r && r.reason) || '未找到欧卡2 按键档案'); return; }
+  const diff = gameKeymapDiff(r.map || {});
+  if (!diff.length) { updateGameKeyBtn([], '已与游戏档案一致'); toast('当前按键已与游戏档案一致'); return; }
+  const lines = diff.slice(0, 8).map((d) => actionName(d.a) + '：' + keyShort(d.from) + ' → ' + keyShort(d.to));
+  if (diff.length > 8) lines.push('…… 等共 ' + diff.length + ' 项');
+  if (confirm('检测到欧卡2 档案中的按键与当前设置不同：\n\n' + lines.join('\n') + '\n\n是否一键同步？')) {
+    const n = applyGameKeymap(r.map);
+    cfg.gameKeysSynced = true; saveCfg();
+    updateGameKeyBtn([], '已同步 ' + n + ' 项 · 档案 ' + (r.profile || ''));
+    toast('已按游戏档案同步 ' + n + ' 项按键');
+  }
 }
 
 /* ================= WebSocket ================= */
@@ -2633,6 +2710,8 @@ function bindSettings() {
     renderKeymapSheet();
     openSheet($('keysSheet'));
   });
+  const syncGameKeys = $('syncGameKeysBtn');
+  if (syncGameKeys) syncGameKeys.addEventListener('click', syncGameKeysClicked);
   const keysDone = $('keysDone');
   if (keysDone) keysDone.addEventListener('click', closeSheets);
   const addCustomBtn = $('addCustom');
@@ -2858,6 +2937,8 @@ function boot() {
   updateKeySummary();
   renderTelemetry();
   enterApp();
+  // 自动读取欧卡2 档案按键：首次默认配置直接套用，已有自定义则只在设置页提示一键同步
+  setTimeout(autoSyncGameKeys, 350);
   // 首次下载安装 / 首次进入：自动弹出使用教程（关掉后记住，不再打扰）
   if (!tutorialSeen()) {
     setTimeout(() => { if (!tutorialOpen) openTutorial(true); }, 280);

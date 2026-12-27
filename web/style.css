@@ -917,6 +917,16 @@ body.pedal-edit .pedal.pos-dragging{
 }
 .order-btn b{font-size:16px;line-height:1}
 .order-btn:active{transform:scale(.98)}
+.sync-game-btn{
+  width:100%;display:flex;align-items:center;justify-content:center;gap:6px;
+  margin:0 0 4px;padding:8px 10px;border-radius:10px;cursor:pointer;font-family:inherit;
+  background:linear-gradient(180deg,rgb(var(--violet-rgb) / .26),rgb(var(--violet-rgb) / .11));
+  border:1px solid rgb(var(--violet-rgb) / .55);color:var(--text1);
+  font-size:12px;font-weight:700;letter-spacing:.02em;
+}
+.sync-game-btn:active{transform:scale(.98)}
+.sync-game-btn.has-diff{border-color:var(--pink);color:var(--pink);box-shadow:0 0 12px rgb(var(--pink-rgb) / .22)}
+.sync-game-info{font-size:10px;color:var(--text3);line-height:1.4;padding:0 2px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .keys-tip{font-size:11px;color:var(--text3);line-height:1.65;padding:1px 2px}
 .keys-tip b{color:var(--pink);font-weight:700}
 .op-preview{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
