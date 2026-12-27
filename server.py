@@ -1383,6 +1383,44 @@ def find_ets2_controls_files() -> list[Path]:
     return files
 
 
+# ETS2 各版本/存档对 c_asteersens、c_rsteersens、j_steer_c 的灵敏度解释不一致，
+# 仅强制常量无法保证跨版本 1:1（自用正常、别人手柄推一半就满舵）。这里直接把
+# mix steering 的手柄曲线归一化为「零死区、线性、无灵敏度放大」，并关闭 j_steer_c
+# 中间灵敏度层，使手机方向盘转角与游戏转向严格 1:1，与游戏版本和存档设置无关。
+_STEER_CURVE_RE = re.compile(
+    rb'pow\(\s*normalize\(\s*abs\(\s*sel\(\s*c_jisteer\s*,\s*-j_steer\?0\s*,\s*j_steer\?0\s*\)\s*\)\s*,\s*c_steer_dz\s*\)\s*,\s*\(\s*1\.0\s*\+\s*c_steer_func\s*\*\s*0\.5\s*\)\s*\)')
+_STEER_CURVE_LINEAR = b'normalize(abs(sel(c_jisteer, -j_steer?0, j_steer?0)), 0)'
+
+
+def _unwrap_memory_steer(expr: bytes) -> bytes:
+    """去掉 1.50 等版本的 memory(j_steer_c?1, X) 包装，保留内层 X。"""
+    out = expr
+    while True:
+        m = re.search(rb'memory\(\s*j_steer_c\?\d+\s*,', out)
+        if not m:
+            return out
+        start = m.start()
+        depth = 0
+        inner_start = m.end()
+        end = -1
+        for i in range(m.end() - 1, len(out)):
+            if out[i:i + 1] == b"(":
+                depth += 1
+            elif out[i:i + 1] == b")":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+        if end < 0:
+            return out
+        out = out[:start] + out[inner_start:end].strip() + out[end + 1:]
+
+
+def _linear_steer_expr(expr: bytes) -> bytes:
+    """将 mix steering 中的手柄转向曲线替换为严格线性直通，保留其余结构。"""
+    return _unwrap_memory_steer(_STEER_CURVE_RE.sub(_STEER_CURVE_LINEAR, expr))
+
+
 class Ets2AutoSwitch:
     """把欧卡2 存档里的主手柄自动切换为本程序的虚拟 Xbox 360 手柄，并在退出时还原。
 
@@ -1390,8 +1428,9 @@ class Ets2AutoSwitch:
       · 转向 j_steer=joy.x、c_relatsteer=0：绝对值转向——手机方向盘转到哪，游戏内车轮就转到哪；
         手机方向盘回中时轴回 0，游戏内也跟着回正（原来 c_relatsteer=1 是“相对转向”，
         摇杆只控制转动速度，回中后方向会卡在原处，只有反打才回得去）。
-        c_steer_dz=0、c_steer_func=0（无死区线性）、c_asteersens=9（绝对值转向满灵敏度），
-        保证手机满舵 = 游戏内满舵（原 2.4 只有约 27% 行程）。
+        c_steer_dz=0、c_steer_func=0、c_asteersens=9、c_rsteersens=1.5（灵敏度上限），
+        并把 mix steering 的手柄曲线归一化为线性直通、mix j_steer_c 归零：
+        不依赖各 ETS2 版本对灵敏度常量的不同解释，保证手机满舵 = 游戏满舵且中途严格线性。
       · 油门/刹车对应 XInput 独立扳机轴 joy.rt / joy.lt（c_jz*=1、c_jithrottle=0 线性模拟量）：
         RT = 油门、LT = 刹车，不再出现“拉满才动、一松就抱死”。
         注意：DirectInput 手柄是合并轴 joy.z（RT 负向、LT 正向，需 c_jithrottle=1 取反）；
@@ -1423,7 +1462,11 @@ class Ets2AutoSwitch:
         "c_relatsteer": "0.000000",
         "c_steer_dz": "0.000000",
         "c_steer_func": "0.000000",
+        # 注意：c_asteersens / c_rsteersens 的语义在 ETS2 不同版本间变化，
+        # 单靠常量无法保证跨版本 1:1；真正的一致性由下面 PAD_LINES 中的
+        # mix:steering 线性直通 + mix:j_steer_c 归零保证，本组常量仅作辅助。
         "c_asteersens": "9.000000",
+        "c_rsteersens": "1.500000",
         "c_jisteer": "0.000000",
         "c_jzthrottle": "1.000000",
         "c_jithrottle": "0.000000",   # XInput joy.rt 已是正向，取反会让油门失效
@@ -1457,6 +1500,15 @@ class Ets2AutoSwitch:
          re.compile(rb'(config_lines\[\d+\]:\s*"mix ' + re.escape(name.encode()) + rb'\s+`)([^`\r\n]*)(`")'),
          val.encode("utf-8"))
         for name, val in PAD_MIX.items()
+    ] + [
+        # 公式级归一化：不同 ETS2 版本/存档的手柄曲线与中间灵敏度层不一致，
+        # 直接把 mix steering 的转向项线性化，并把 j_steer_c 归零，跨版本统一 1:1。
+        ("mix:steering",
+         re.compile(rb'(config_lines\[\d+\]:\s*"mix steering\s+\`)([^`\r\n]*)(\`")'),
+         _linear_steer_expr),
+        ("mix:j_steer_c",
+         re.compile(rb'(config_lines\[\d+\]:\s*"mix j_steer_c\s+\`)([^`\r\n]*)(\`")'),
+         lambda _: b"0"),
     ]
     # 只在数字油门/刹车混入了扳机派生按钮时才纠正为纯键盘键；纠正后不随退出还原，
     # 否则下次启动又被游戏写回 derived(...)，线性模拟量会再次被数字 1 顶满。
@@ -1562,11 +1614,14 @@ class Ets2AutoSwitch:
         n = 0
         for key, rx, forced in cls.PAD_LINES:
             m = rx.search(out)
-            if not m or m.group(2) == forced:
+            if not m:
+                continue
+            want = forced(m.group(2)) if callable(forced) else forced
+            if m.group(2) == want:
                 continue
             if key not in orig:
                 orig[key] = m.group(2).decode("utf-8", "replace")
-            out = rx.sub(lambda mm, f=forced: mm.group(1) + f + mm.group(3), out, count=1)
+            out = rx.sub(lambda mm, f=want: mm.group(1) + f + mm.group(3), out, count=1)
             n += 1
         for key, rx, forced, trigger in cls.PAD_FIX_ONLY:
             m = rx.search(out)
@@ -1586,9 +1641,12 @@ class Ets2AutoSwitch:
             if old is None:
                 continue
             m = rx.search(out)
-            if not m or m.group(2) != forced:
+            if not m:
                 continue
             old_b = old.encode("utf-8")
+            want = forced(old_b) if callable(forced) else forced
+            if m.group(2) != want:
+                continue
             out = rx.sub(lambda mm, o=old_b: mm.group(1) + o + mm.group(3), out, count=1)
             n += 1
         return out, n
@@ -2474,8 +2532,24 @@ async def diagnostics_network_handler(request: web.Request) -> web.StreamRespons
         cert_days = max(0, (cert.not_valid_after_utc - dt.datetime.now(dt.timezone.utc)).days)
     except Exception:
         pass
+    ets2_steer = {}
+    try:
+        for f in find_ets2_controls_files()[:1]:
+            raw = f.read_bytes()
+            m = Ets2AutoSwitch.PAD_LINES[[k for k, _, _ in Ets2AutoSwitch.PAD_LINES].index("mix:steering")][1].search(raw)
+            mc = Ets2AutoSwitch.PAD_LINES[[k for k, _, _ in Ets2AutoSwitch.PAD_LINES].index("mix:j_steer_c")][1].search(raw)
+            ets2_steer = {
+                "file": f.name,
+                "linear": bool(m and _STEER_CURVE_RE.search(m.group(2)) is None and b"pow(" not in m.group(2)),
+                "steering": m.group(2).decode("utf-8", "replace")[:220] if m else "",
+                "j_steer_c": mc.group(2).decode("utf-8", "replace")[:120] if mc else "",
+            }
+            break
+    except Exception:
+        pass
     return web.json_response({
         "ok": True,
+        "ets2_steer": ets2_steer,
         "ip": getattr(hub, "ip", ""),
         "lan_ips": list(getattr(hub, "lan_ips", []) or []),
         "https_port": getattr(hub, "https_port", None),

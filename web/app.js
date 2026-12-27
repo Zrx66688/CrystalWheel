@@ -3047,6 +3047,8 @@ async function connDiagRefresh() {
       '证书 SAN：' + ((d.cert_san || []).join('、') || '未知') + '（剩余 ' + (d.cert_days || '?') + ' 天）',
       'UDP 自动发现：' + (d.discovery_ok === false ? '失败（需手动输入电脑地址）' : '正常'),
       '手柄模式：' + (d.pad_mode || '?') + ' · ViGEmBus：' + (d.vigem_bus || '?'),
+      '欧卡2 转向线性：' + (d.ets2_steer && d.ets2_steer.file ?
+        (d.ets2_steer.linear ? '已统一 1:1（' + d.ets2_steer.file + '）' : '未生效（需重启电脑端）') : '未检测到存档'),
       '手机连接：' + (d.connected ? '已连接' : '未连接') + (d.phone_addr ? '（' + d.phone_addr + '）' : ''),
       '',
       '【手机端】',
