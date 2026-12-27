@@ -26,7 +26,7 @@ ISSUE_URL = (
     "?labels=diagnostics&title=" + urllib.parse.quote("[诊断] 问题描述：")
 )
 APP_NAME = "Crystal Wheel"
-DEFAULT_TAG = "v2.0.2"
+DEFAULT_TAG = "v2.0.3"
 # 内置接收端：用户零配置即可一键上传脱敏诊断报告；如需关闭可在设置中把上传地址清空
 DEFAULT_UPLOAD_URL = "https://cw-diagnostics.app.workbuddy.host/api/diagnostics?sharecode=67NGZENCPO"
 MAX_NOTE_LEN = 1000

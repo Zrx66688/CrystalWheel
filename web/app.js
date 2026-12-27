@@ -2817,7 +2817,7 @@ async function checkUpdates() {
     if (detail) detail.textContent = d.detail || '';
     if (apk) apk.textContent = d.apk_hint || '';
     if (ver) {
-      ver.textContent = '当前版本 ' + (d.local_tag || 'v2.0.2');
+      ver.textContent = '当前版本 ' + (d.local_tag || 'v2.0.3');
       ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';
     }
   } catch (e) {

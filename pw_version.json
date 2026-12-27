@@ -1,7 +1,7 @@
 {
-  "tag": "v2.0.2",
-  "apk_digest": "sha256:e886a21e05ddd0acfd3a30788d531330a05810d93db8f6dd62010c1ebc8fd923",
+  "tag": "v2.0.3",
+  "apk_digest": "sha256:1852866b5878b28fe3a29231bfa9b969f59e3b60b146c9f7a3d510586fd4da8b",
   "apk_size": 119656,
-  "apk_version_code": 14,
-  "apk_version_name": "2.0.2"
+  "apk_version_code": 15,
+  "apk_version_name": "2.0.3"
 }
