@@ -227,9 +227,22 @@ body.gyro-steer .wheel-keys{margin-left:var(--edge-pad)}
 body.gyro-steer .wheel-wrap{display:none}
 body.gyro-steer .pedal-dock{display:flex}
 body.gyro-steer .look{display:none}
-body.gyro-steer .pedals{grid-template-areas:"cc gear" ". thr";grid-template-rows:auto minmax(0,1fr)}
+body.gyro-steer .pedals{grid-template-areas:"cc gear" ". turnr" ". thr";grid-template-rows:auto auto auto}
 body.gyro-steer .pedals .pedal.throttle{transform:translateX(calc(-1 * var(--thr-x,0px)))}
 body.gyro-steer .pedals .pedal{height:clamp(144px,52vh,230px);max-height:none}
+/* 陀螺仪模式转向灯：左转灯紧贴刹车上方、右转灯紧贴油门上方，左右各一个 */
+.turn-btn.gyro-turn{
+  display:none;position:static;top:auto;transform:none;
+  width:var(--pedal-w);height:clamp(40px,8vh,52px);
+  flex-direction:row;gap:clamp(4px,.8vw,7px);border-radius:12px;
+}
+.turn-btn.gyro-turn.down{transform:scale(.94)}
+.gyro-turn-slot{
+  display:none;grid-area:turnr;align-self:end;
+  transform:translateX(calc(-1 * var(--thr-x,0px)));
+}
+body.gyro-steer .turn-btn.gyro-turn{display:flex}
+body.gyro-steer .gyro-turn-slot{display:flex;align-items:center;justify-content:center}
 /* 踏板水平位置仅在「设置 → 调整踏板位置」模式可拖动；正常驾驶不显示任何调节按钮 */
 body.pedal-edit .topbar{opacity:.18;pointer-events:none}
 body.pedal-edit #toast{top:52px;bottom:auto;font-size:11px;padding:6px 12px}
@@ -246,6 +259,8 @@ body.pedal-edit .pedal.pos-dragging{
 }
 @media (max-height:400px){
   .dock-slot,body.gyro-steer .pedals .pedal{height:clamp(108px,44vh,160px)}
+  .turn-btn.gyro-turn{height:clamp(30px,7.5vh,36px);border-radius:9px}
+  .turn-btn.gyro-turn .turn-txt{font-size:8px}
 }
 
 /* ---------- 右下：视野触控板（横跨两列）+ 刹车 / 换挡 / 油门 ---------- */

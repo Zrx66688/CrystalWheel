@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -474,6 +475,19 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void calibrate() {
             calibrateNativeSensor();
+        }
+
+        /** 陀螺仪转向时锁定当前屏幕方向，避免倾斜转向触发系统横屏 0°/180° 自动翻转导致转向瞬间反号 */
+        @JavascriptInterface
+        public void lockOrientation(final boolean lock) {
+            runOnUiThread(() -> {
+                try {
+                    setRequestedOrientation(lock
+                            ? ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                            : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } catch (Exception ignored) {
+                }
+            });
         }
 
         @JavascriptInterface

@@ -672,10 +672,16 @@ function setupLook() {
 const GYRO_YAW_SPAN = 28;      // 度：视野水平满偏基准角度（越小越灵敏）
 const GYRO_PITCH_SPAN = 22;    // 度：视野垂直满偏基准角度
 const GYRO_STEER_SPAN = 30;    // 度：方向盘满舵基准角度（灵敏度 1.0 时右转 30° 打满）
+const GYRO_SMOOTH_TAU = 110;   // ms：低通时间常数，滤掉手抖与传感器高频噪声，保留手动转向跟随
+const GYRO_DEAD_DEG = 0.9;     // 度：回正死区，避免松手时方向盘在 0° 附近来回抖
 let gyroActive = false;
 let nativeGyroSeen = false;    // 收到原生旋转矢量数据后忽略 Web deviceorientation，避免双源
 let gyroWebBase = null;        // Web 事件的姿态基准 {beta, gamma}
 let gyroWebListener = null;
+let gyroSmoothYaw = 0, gyroSmoothPitch = 0;
+let gyroLastAt = 0;
+let gyroSuppressUntil = 0;     // 方向翻转 / 校准后的短暂冻结窗口，防止瞬间跳变
+let gyroScreenAngle = null;    // 上次记录的屏幕方向角
 
 function screenAngleDeg() {
   const o = screen.orientation && screen.orientation.angle;
@@ -692,6 +698,11 @@ function gyroYawPitch(ax, ay) {
   if (ang === 180) return { yaw: -ay, pitch: ax };
   return { yaw: ay, pitch: -ax };
 }
+function applyDeadzone(v, dead) {
+  const a = Math.abs(v);
+  if (a <= dead) return 0;
+  return Math.sign(v) * (a - dead) / (1 - dead);
+}
 function applyGyroAxes(ax, ay) {
   // ax / ay：相对校准姿态、绕设备 X / Y 轴的右手法则旋转角（度）
   //   +ax：设备顶部朝屏幕外（朝用户）倾；+ay：设备右侧朝下倾
@@ -699,19 +710,57 @@ function applyGyroAxes(ax, ay) {
   // 转向语义：手机往右转 → 方向盘往右打（转向取 -yaw，四档屏幕方向统一反号，与视野各自方向正确）
   // 屏幕各旋转角下视觉右/上轴对应的设备轴（Android remapCoordinateSystem 约定）：
   //   0°: 右=+X 上=+Y ｜ 90°: 右=+Y 上=-X ｜ 180°: 右=-X 上=-Y ｜ 270°: 右=-Y 上=+X
+  const now = performance.now();
+  if (now < gyroSuppressUntil) return;
+  const dt = gyroLastAt ? clamp(now - gyroLastAt, 1, 100) : 16;
+  gyroLastAt = now;
+  const alpha = 1 - Math.exp(-dt / GYRO_SMOOTH_TAU);
   const { yaw, pitch } = gyroYawPitch(ax, ay);
+  // 一阶低通平滑：滤掉高频噪声与手抖，时间常数 110ms，主动转向几乎无延迟
+  gyroSmoothYaw += (yaw - gyroSmoothYaw) * alpha;
+  gyroSmoothPitch += (pitch - gyroSmoothPitch) * alpha;
   if (cfg.gyroLook) {
     const s = clamp(+cfg.gyroSens || 1, 0.05, 3);
-    gyroLookX = clamp((yaw / GYRO_YAW_SPAN) * s, -1, 1);
-    gyroLookY = clamp((pitch / GYRO_PITCH_SPAN) * s, -1, 1);
+    gyroLookX = clamp((gyroSmoothYaw / GYRO_YAW_SPAN) * s, -1, 1);
+    gyroLookY = clamp((gyroSmoothPitch / GYRO_PITCH_SPAN) * s, -1, 1);
     updateLookKnob(false);
     send(false);
   } else if (cfg.gyroSteer) {
     const s = clamp(+cfg.gyroSteerSens || 1, 0.05, 3);
-    gyroSteerVal = clamp((-yaw / GYRO_STEER_SPAN) * s, -1, 1);
+    const raw = clamp((-gyroSmoothYaw / GYRO_STEER_SPAN) * s, -1, 1);
+    const dead = clamp(GYRO_DEAD_DEG * s / GYRO_STEER_SPAN, 0.004, 0.06);
+    gyroSteerVal = applyDeadzone(raw, dead);
     quickSteer();
     updateGyroSteerUI();
   }
+}
+// 屏幕方向翻转会切换轴映射：立刻冻结传感器、重新校准基准并柔和归零，避免从最左瞬间跳到最右
+function onGyroScreenChange() {
+  const ang = screenAngleDeg();
+  if (gyroScreenAngle === null) { gyroScreenAngle = ang; return; }
+  if (ang === gyroScreenAngle) return;
+  gyroScreenAngle = ang;
+  if (!gyroActive || !(cfg.gyroLook || cfg.gyroSteer)) return;
+  gyroSuppressUntil = performance.now() + 350;
+  gyroSmoothYaw = gyroSmoothPitch = 0;
+  gyroLastAt = 0;
+  gyroWebBase = null;
+  gyroLookX = gyroLookY = 0;
+  gyroSteerVal = 0;
+  try { if (window.PW && typeof window.PW.calibrate === 'function') window.PW.calibrate(); } catch (_) {}
+  updateLookKnob(true);
+  updateGyroSteerUI();
+  quickSteer();
+  send(true);
+  toast('屏幕方向已变化，已自动回正校准');
+}
+// 陀螺仪转向时锁定系统屏幕方向，从源头杜绝横屏 0°/180° 自动翻转（需新版 APK 支持）
+function syncGyroOrientationLock() {
+  try {
+    if (window.PW && typeof window.PW.lockOrientation === 'function') {
+      window.PW.lockOrientation(!!(running && cfg.gyroSteer));
+    }
+  } catch (_) {}
 }
 function updateGyroSteerUI() {
   const tip = $('gyroSteerTip');
@@ -923,6 +972,10 @@ function syncGyroCalBtns() {
 }
 function calibrateGyro() {
   gyroWebBase = null;
+  gyroSmoothYaw = gyroSmoothPitch = 0;
+  gyroLastAt = 0;
+  gyroSuppressUntil = performance.now() + 180;
+  gyroScreenAngle = screenAngleDeg();
   gyroLookX = gyroLookY = 0;
   gyroSteerVal = 0;
   wheelAngle = 0;
@@ -950,12 +1003,17 @@ function syncGyroLook() {
     }
     if (!cfg.gyroSteer) gyroSteerVal = 0;
     syncGyroSteerLayout();
+    syncGyroOrientationLock();
     return;
   }
   gyroActive = want;
   if (want) {
     nativeGyroSeen = false;
     gyroWebBase = null;
+    gyroSmoothYaw = gyroSmoothPitch = 0;
+    gyroLastAt = 0;
+    gyroSuppressUntil = performance.now() + 180;
+    gyroScreenAngle = screenAngleDeg();
     gyroLookX = gyroLookY = 0;
     gyroSteerVal = 0;
     try { if (window.PW && typeof window.PW.startSensor === 'function') window.PW.startSensor(); } catch (_) {}
@@ -966,6 +1024,8 @@ function syncGyroLook() {
   } else {
     gyroLookX = gyroLookY = 0;
     gyroSteerVal = 0;
+    gyroSmoothYaw = gyroSmoothPitch = 0;
+    gyroLastAt = 0;
     if (gyroWebListener) {
       window.removeEventListener('deviceorientation', gyroWebListener, true);
       gyroWebListener = null;
@@ -973,6 +1033,7 @@ function syncGyroLook() {
     try { if (window.PW && typeof window.PW.stopSensor === 'function') window.PW.stopSensor(); } catch (_) {}
   }
   syncGyroSteerLayout();
+  syncGyroOrientationLock();
   updateLookKnob(true);
   send(true);
 }
@@ -982,6 +1043,10 @@ window.__pwNatOrient = (ax, ay) => {
   nativeGyroSeen = true;
   applyGyroAxes(ax, ay);
 };
+if (screen.orientation && typeof screen.orientation.addEventListener === 'function') {
+  screen.orientation.addEventListener('change', onGyroScreenChange);
+}
+window.addEventListener('orientationchange', onGyroScreenChange);
 
 /* ================= 车辆仪表盘（SVG 车速表 + 遥测） ================= */
 const SVG_NS = 'http://www.w3.org/2000/svg';
