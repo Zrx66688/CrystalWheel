@@ -990,11 +990,48 @@ function setupSafeSliders() {
   const body = document.querySelector('.set-body');
   if (body) {
     let t = null;
-    body.addEventListener('scroll', () => {
+    const markScrolling = () => {
       body.classList.add('scrolling');
       clearTimeout(t);
       t = setTimeout(() => body.classList.remove('scrolling'), 140);
+    };
+    body.addEventListener('scroll', markScrolling, { passive: true });
+    // 跨机型兜底：部分 Android WebView 下嵌套 overflow-y:auto 的原生触摸滚动会被吞掉
+    // （自用手机正常、别人手机划不动）。先让原生滚动优先，若手指竖划超过 18px 而
+    // scrollTop 纹丝不动，则透明接管 scrollTop 手动滚动，保证任何机型体验一致。
+    let tid = null, x0 = 0, y0 = 0, prevY = 0, startTop = 0, manual = false, veto = false;
+    body.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) { tid = null; manual = false; veto = false; return; }
+      const p = e.touches[0];
+      tid = p.identifier; x0 = p.clientX; y0 = prevY = p.clientY;
+      startTop = body.scrollTop; manual = false; veto = false;
     }, { passive: true });
+    body.addEventListener('touchmove', (e) => {
+      if (tid === null || e.touches.length !== 1) return;
+      const p = Array.from(e.touches).find((q) => q.identifier === tid);
+      if (!p) return;
+      const dx = p.clientX - x0, dy = p.clientY - y0;
+      if (!manual) {
+        if (veto) return;
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { veto = true; return; }  // 横向手势交给滑轨
+        if (document.querySelector('.set-body .slider-row.slider-active')) { veto = true; return; }
+        if (Math.abs(dy) < 18 || Math.abs(dy) <= Math.abs(dx)) return;
+        if (Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }  // 原生滚动正常，不双滚
+        manual = true;
+        body.scrollTop += y0 - p.clientY;
+        prevY = p.clientY;
+        markScrolling();
+        e.preventDefault();
+        return;
+      }
+      e.preventDefault();
+      body.scrollTop += prevY - p.clientY;
+      prevY = p.clientY;
+      markScrolling();
+    }, { passive: false });
+    const endTouch = () => { tid = null; manual = false; veto = false; };
+    body.addEventListener('touchend', endTouch, { passive: true });
+    body.addEventListener('touchcancel', endTouch, { passive: true });
   }
 }
 function onWebOrientation(e) {

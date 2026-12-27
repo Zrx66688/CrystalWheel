@@ -693,7 +693,7 @@ body.pedal-edit .pedal.pos-dragging{
 }
 .sheet-close:active{transform:scale(.96)}
 .sheet-body{
-  padding:10px 16px 10px;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  padding:10px 16px 10px;overflow-y:auto;touch-action:pan-y;
   flex:1;min-height:0;overscroll-behavior:contain;
 }
 .sheet-body::-webkit-scrollbar{width:5px}
