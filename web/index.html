@@ -335,7 +335,9 @@
     <div class="set-group">
       <div class="set-title">问题反馈</div>
       <button id="diagBtn" type="button" class="set-link-btn"><span>上传诊断日志</span><b>›</b></button>
-      <div class="set-link-sub" id="diagStatus">出错时提交日志 · 自动脱敏 · 不会自动上传</div>
+      <div class="set-link-sub" id="diagStatus">出错时提交日志 · 自动脱敏 · 经你确认后上传</div>
+      <button id="connDiagBtn" type="button" class="set-link-btn"><span>连接诊断</span><b>›</b></button>
+      <div class="set-link-sub">查看地址、证书、延迟与传感器状态</div>
     </div>
     </div>
   </div>
@@ -501,6 +503,7 @@
     <label class="diag-label" for="diagNote">问题描述 <span>（建议填写）</span></label>
     <textarea id="diagNote" class="diag-note" rows="3" maxlength="1000"
       placeholder="例如：Android 13 红米手机，设置页向下滑动没反应，重开 APK 仍然一样"></textarea>
+    <label class="diag-check"><input type="checkbox" id="diagShot"> 附带当前手机画面截图（仅点击上传时截取）</label>
     <div class="diag-env" id="diagEnv">正在读取设备与连接信息…</div>
     <div class="diag-result" id="diagResult"></div>
     <div class="diag-privacy">隐私说明：IP 只保留网段，配对码、用户名、路径、邮箱与令牌会自动隐藏。</div>
@@ -509,6 +512,25 @@
     <button id="diagCopyBtn" type="button" class="ghost-btn">复制诊断摘要</button>
     <button id="diagIssueBtn" type="button" class="ghost-btn">去 GitHub 反馈</button>
     <button id="diagUploadBtn" type="button" class="primary-btn">上传诊断日志</button>
+    <button class="ghost-btn" data-close>关闭</button>
+  </div>
+</section>
+
+<!-- 连接诊断（本地查看，不上传） -->
+<section id="connDiagSheet" class="sheet donate-sheet hidden">
+  <div class="sheet-head">
+    <div class="sheet-title"><h3>连接诊断</h3><span class="sheet-sub">本机查看 · 不上传</span></div>
+    <div class="sheet-head-r"><button class="sheet-close" data-close>关闭</button></div>
+  </div>
+  <div class="sheet-body donate-body">
+    <div class="upd-title">连接与设备状态</div>
+    <div class="diag-env" id="connDiagEnv">正在检测…</div>
+    <div class="diag-result" id="connDiagResult"></div>
+  </div>
+  <div class="sheet-foot diag-foot">
+    <button id="connDiagRefreshBtn" type="button" class="ghost-btn">刷新</button>
+    <button id="connDiagCopyBtn" type="button" class="ghost-btn">一键复制</button>
+    <button id="connDiagUploadBtn" type="button" class="primary-btn">上传诊断日志</button>
     <button class="ghost-btn" data-close>关闭</button>
   </div>
 </section>

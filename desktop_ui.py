@@ -28,12 +28,13 @@ try:
 except ImportError:  # pragma: no cover
     diagnostics = None
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QBuffer, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap, QShortcut)
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QScrollArea, QSizePolicy, QSystemTrayIcon, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+                               QPushButton, QScrollArea, QSizePolicy, QSystemTrayIcon, QTextEdit,
+                               QVBoxLayout, QWidget)
 
 try:
     from PIL import Image as PILImage
@@ -822,7 +823,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-    def _show_settings(self) -> None:
+    def _show_settings(self, prefill_note: str = "") -> None:
         dlg = QDialog(self)
         dlg.setWindowTitle("设置 · Crystal Wheel")
         dlg.setStyleSheet("QDialog{background:#0a0709}QLabel{color:#dccbd4}"
@@ -920,6 +921,8 @@ class MainWindow(QMainWindow):
         diag_note.setFixedHeight(84)
         diag_note.setStyleSheet("QTextEdit{background:#120b10;border:1px solid #452a39;"
                                 "border-radius:9px;color:#f8eef4;font-size:12px;padding:6px}")
+        if prefill_note:
+            diag_note.setPlainText(prefill_note[:diagnostics.MAX_NOTE_LEN if diagnostics else 1000])
         lay.addWidget(diag_note)
 
         diag_status = QLabel("")
@@ -957,6 +960,8 @@ class MainWindow(QMainWindow):
             diag_status.setText("正在脱敏收集并上传…")
             report = _build_diag()
             report["mobile"] = getattr(self.hub, "diag_mobile", None) or {}
+            if diag_shot.isChecked():
+                report["screenshot_base64"] = _capture_shot()
 
             def work() -> None:
                 try:
@@ -968,9 +973,13 @@ class MainWindow(QMainWindow):
 
             def finish(res: dict) -> None:
                 btn_upload.setEnabled(True)
-                diag_status.setText(res.get("detail") or "")
+                code = report.get("diag_code") or ""
+                diag_status.setText((res.get("detail") or "") +
+                                    ("\n诊断码：" + code if code else ""))
                 if res.get("ok"):
-                    QMessageBox.information(dlg, "诊断日志", "诊断报告已上传成功。")
+                    diagnostics.clear_pending_crash(self.srv.DATA_DIR)
+                    QMessageBox.information(dlg, "诊断日志",
+                                            "诊断报告已上传成功。\n诊断码：%s\n可在接收端看板按此码查看。" % code)
 
             threading.Thread(target=work, name="pw-diag-upload", daemon=True).start()
 
@@ -1008,6 +1017,26 @@ class MainWindow(QMainWindow):
                                "color:#f8eef4;font-size:11.5px;padding:5px}")
         url_row.addWidget(diag_url, 1)
         lay.addLayout(url_row)
+
+        diag_shot = QCheckBox("附带电脑端窗口截图（仅点击上传时截取）")
+        diag_shot.setChecked(False)
+        diag_shot.setStyleSheet("QCheckBox{color:#a58c98;font-size:11.5px}")
+        lay.addWidget(diag_shot)
+
+        def _capture_shot() -> str:
+            import base64
+            try:
+                pix = self.grab()
+                if pix.isNull():
+                    return ""
+                buf = QBuffer()
+                buf.open(QBuffer.OpenModeFlag.WriteOnly)
+                pix.save(buf, "PNG")
+                data = bytes(buf.data())
+                buf.close()
+                return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+            except Exception:
+                return ""
 
         diag_row = QHBoxLayout()
         btn_upload = QPushButton("上传诊断日志")
@@ -1289,8 +1318,33 @@ class MainWindow(QMainWindow):
         self.hide()
 
 
+def _install_crash_hooks(srv) -> None:
+    """未捕获异常自动落盘到 crash.log，并留下 crash.pending 供下次启动提示。"""
+    if diagnostics is None:
+        return
+
+    def _hook(exc_type, exc, tb):
+        try:
+            diagnostics.log_crash(srv.DATA_DIR, exc, "UI 主线程", srv.FATAL_MSG or "")
+        except Exception:
+            pass
+        sys.__excepthook__(exc_type, exc, tb)
+
+    def _thread_hook(arg):
+        try:
+            diagnostics.log_crash(srv.DATA_DIR, arg.exc_value,
+                                  "后台线程:" + (arg.thread.name if arg.thread else "?"), "")
+        except Exception:
+            pass
+        threading.__excepthook__(arg)
+
+    sys.excepthook = _hook
+    threading.excepthook = _thread_hook
+
+
 def run(args, srv) -> int:
     """启动原生窗口 + 后台 asyncio 服务线程。args 为 server.py 的命令行参数。"""
+    _install_crash_hooks(srv)
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Crystal Wheel")
@@ -1348,6 +1402,8 @@ def run(args, srv) -> int:
         except Exception as exc:  # noqa: BLE001
             holder["error"] = "服务异常：" + str(exc)
             srv.log("server thread error: " + traceback.format_exc())
+            if diagnostics is not None:
+                diagnostics.log_crash(srv.DATA_DIR, exc, "服务线程", srv.FATAL_MSG or "")
         finally:
             try:
                 loop.close()
@@ -1379,6 +1435,29 @@ def run(args, srv) -> int:
     guard = QTimer()
     guard.timeout.connect(check_dead)
     guard.start(250)
+
+    # 上次异常退出提示：让用户一键带着崩溃摘要上传诊断日志
+    if diagnostics is not None and not os.environ.get("PW_UI_SHOT") and not os.environ.get("PW_UI_DEMO"):
+        def _prompt_last_crash() -> None:
+            try:
+                summary = diagnostics.pending_crash(srv.DATA_DIR)
+            except Exception:
+                summary = ""
+            if not summary:
+                return
+            box = QMessageBox(QMessageBox.Icon.Warning, APP_TITLE,
+                              "检测到上次运行时发生异常：\n\n" + summary[:300] +
+                              "\n\n是否上传诊断日志帮助定位问题？",
+                              QMessageBox.StandardButton.NoButton, win)
+            b_up = box.addButton("上传诊断日志", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("暂不上传", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is b_up:
+                win._show_settings(prefill_note="上次异常退出：" + summary[:300])
+            else:
+                diagnostics.clear_pending_crash(srv.DATA_DIR)
+
+        QTimer.singleShot(900, _prompt_last_crash)
 
     shot = os.environ.get("PW_UI_SHOT")
     if shot:

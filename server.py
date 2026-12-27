@@ -2153,6 +2153,9 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
                             log("按键映射已更新: " + ", ".join(
                                 f"{a}={k}" for a, k in sorted(hub.pad.keymap.items())))
                         continue
+                    if data.get("type") == "ping":
+                        await ws.send_json({"type": "pong", "t": data.get("t")})
+                        continue
                     if data.get("type") == "diag":
                         # 仅由手机端「上传诊断日志」按钮主动触发
                         mob = data.get("data")
@@ -2422,6 +2425,7 @@ async def diagnostics_post_handler(request: web.Request) -> web.StreamResponse:
     log("已生成手机端诊断报告（用户主动提交，未自动上传）")
     return web.json_response({
         "ok": True, "report_id": txt_path.stem,
+        "diag_code": report.get("diag_code") or "",
         "upload_configured": bool(diagnostics.load_upload_url(DATA_DIR)),
     }, headers={"Cache-Control": "no-store"})
 
@@ -2440,10 +2444,43 @@ async def diagnostics_report_handler(request: web.Request) -> web.StreamResponse
     if request.query.get("format") == "text":
         return web.Response(text=diagnostics.format_report(report), content_type="text/plain",
                             headers={"Cache-Control": "no-store"})
+    safe_report = {k: v for k, v in report.items() if k != "screenshot_base64"}
     return web.json_response({
-        "ok": True, "report": report, "text": diagnostics.format_report(report),
+        "ok": True, "report": safe_report, "text": diagnostics.format_report(report),
         "issue_url": diagnostics.ISSUE_URL,
         "upload_configured": bool(diagnostics.load_upload_url(DATA_DIR)),
+    }, headers={"Cache-Control": "no-store"})
+
+
+async def diagnostics_network_handler(request: web.Request) -> web.StreamResponse:
+    """手机端连接诊断页：返回地址、备选 IP、证书 SAN 与服务端状态（仅配对后可见）。"""
+    if not _diag_auth(request):
+        return web.json_response({"ok": False, "error": "配对码无效"}, status=403,
+                                 headers={"Cache-Control": "no-store"})
+    hub: Hub = request.app["hub"]
+    san: list[str] = []
+    cert_days = 0
+    try:
+        cert = x509.load_pem_x509_certificate((CERT_DIR / "cert.pem").read_bytes())
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress)
+        san = [str(x) for x in san]
+        cert_days = max(0, (cert.not_valid_after_utc - dt.datetime.now(dt.timezone.utc)).days)
+    except Exception:
+        pass
+    return web.json_response({
+        "ok": True,
+        "ip": getattr(hub, "ip", ""),
+        "lan_ips": list(getattr(hub, "lan_ips", []) or []),
+        "https_port": getattr(hub, "https_port", None),
+        "panel_port": getattr(hub, "panel_port", None),
+        "cert_san": san,
+        "cert_days": cert_days,
+        "pad_mode": getattr(hub, "pad_mode", ""),
+        "connected": bool(getattr(hub, "connected", False)),
+        "phone_addr": getattr(hub, "phone_addr", ""),
+        "vigem_bus": diagnostics._vigem_state() if diagnostics else "unknown",
+        "notice": getattr(hub, "notice", ""),
+        "recent_events": [diagnostics.redact(x) for x in list(DIAG_EVENTS)[-12:]] if diagnostics else [],
     }, headers={"Cache-Control": "no-store"})
 
 
@@ -2751,6 +2788,7 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     https_app.router.add_get("/api/ets2-keymap", ets2_keymap_handler)
     https_app.router.add_post("/api/diagnostics", diagnostics_post_handler)
     https_app.router.add_get("/api/diagnostics/report", diagnostics_report_handler)
+    https_app.router.add_get("/api/diagnostics/network", diagnostics_network_handler)
     https_app.router.add_post("/api/diagnostics/upload", diagnostics_upload_handler)
     https_app.router.add_get("/favicon.ico", favicon)
     https_app.router.add_get("/{name}", web_handler)

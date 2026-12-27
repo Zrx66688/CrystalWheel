@@ -408,6 +408,8 @@ if (qs.get('p')) { try { localStorage.setItem(PAIR_KEY, pair); } catch (_) {} }
 const diagErrors = [];          // 最近 30 条页面异常
 let diagLastDisconnect = '';    // 最近一次 WebSocket 断开原因
 let diagLastDisconnectAt = 0;
+let diagLatencyMs = 0;          // WebSocket 心跳往返延迟
+let diagPingTimer = null;
 function diagPushError(msg) {
   try {
     diagErrors.push(String(msg || '').slice(0, 260));
@@ -1007,6 +1009,10 @@ function setupSafeSliders() {
     row.addEventListener('lostpointercapture', end);
   });
   const body = document.querySelector('.set-body');
+  // 原生 APK WebView 检测：MIUI 14 等定制 WebView 嵌套滚动与浏览器不同，
+  // 需要更早、更确定地由 JS 接管竖向滚动（配合 style.css 的 body.pw-apk 规则）
+  const apkWebView = !!(window.__PW_APK__ || (window.PW && typeof window.PW.sensorInfo === 'function'));
+  if (apkWebView) document.body.classList.add('pw-apk');
   if (body) {
     let t = null;
     const markScrolling = () => {
@@ -1034,7 +1040,18 @@ function setupSafeSliders() {
         if (veto) return;
         if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { veto = true; return; }  // 横向手势交给滑轨
         if (document.querySelector('.set-body .slider-row.slider-active')) { veto = true; return; }
-        if (Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }  // 原生滚动正常，不双滚
+        if (!apkWebView && Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }  // 原生滚动正常，不双滚
+        if (apkWebView) {
+          // APK：touch-action:none 保证 touchmove 必达，竖划 6px 立即接管，不等 40ms、不依赖原生滚动
+          if (Math.abs(dy) < 6 || Math.abs(dy) <= Math.abs(dx)) return;
+          if (body.scrollHeight <= body.clientHeight + 2) { veto = true; return; }
+          manual = true;
+          body.scrollTop = startTop + (y0 - p.clientY);
+          prevY = p.clientY;
+          markScrolling();
+          e.preventDefault();
+          return;
+        }
         if (Math.abs(dy) < 18 || Math.abs(dy) <= Math.abs(dx)) return;
         // 只有存在可滚动内容时才接管；部分 WebView 的原生滚动会延迟十几毫秒启动，
         // 先观察约 40ms，仍纹丝不动才判定被吞掉，并一次性补上累计位移，避免突然跳一下。
@@ -2467,6 +2484,9 @@ function connect() {
     wsOpen = true;
     setConn('on', '已连接');
     sendKeymap();       // 连接后立即把手机端保存的按键映射发给电脑端
+    diagPing();
+    if (diagPingTimer) clearInterval(diagPingTimer);
+    diagPingTimer = setInterval(() => { if (wsOpen) diagPing(); }, 10000);
   };
   w.onclose = (e) => {
     if (ws !== w) return;
@@ -2487,6 +2507,8 @@ function connect() {
         serverMode = m.mode === 'keyboard' ? 'keyboard' : 'pad';
         updateLookLock();
         setConn('on', '已连接');
+      } else if (m && m.type === 'pong') {
+        diagLatencyMs = Math.max(0, Math.round(performance.now() - Number(m.t || 0)));
       } else if (m && m.type === 'telemetry') {
         applyTelemetry(m.data);
       }
@@ -2779,11 +2801,43 @@ async function checkUpdates() {
 function diagApiUrl(path, extra) {
   return path + '?p=' + encodeURIComponent(pair || '') + (extra || '');
 }
+function diagPing() {
+  try {
+    if (ws && wsOpen && ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+    }
+  } catch (_) {}
+}
+function diagNativeInfo() {
+  try {
+    if (window.PW && typeof window.PW.sensorInfo === 'function') {
+      return JSON.parse(window.PW.sensorInfo() || '{}');
+    }
+  } catch (_) {}
+  return {};
+}
+function diagCaptureShot() {
+  return new Promise((resolve) => {
+    try {
+      if (!window.PW || typeof window.PW.captureScreen !== 'function') return resolve('');
+      const fn = '(function(d){window.__diagShotCb&&window.__diagShotCb(d)})';
+      window.__diagShotCb = (d) => resolve(String(d || ''));
+      window.PW.captureScreen(fn);
+      setTimeout(() => resolve(''), 2500);
+    } catch (_) { resolve(''); }
+  });
+}
 function diagCollectMobile() {
   const ua = navigator.userAgent || '';
   const wv = /Version\/([\d.]+).*Chrome\//.exec(ua);
   const vp = window.visualViewport;
+  const nat = diagNativeInfo();
   return {
+    ws_latency_ms: diagLatencyMs,
+    native_sensor: nat.sensorName ? nat.sensorName : '',
+    native_sensor_type: nat.sensorType != null ? nat.sensorType : '',
+    native_sensor_registered: !!nat.sensorRegistered,
+    android_release: nat.android || '',
     at: new Date().toLocaleString('zh-CN'),
     ua: ua.slice(0, 260),
     android: (navigator.os || navigator.platform || 'unknown') + '/' + (navigator.appVersion || '').slice(0, 60),
@@ -2812,8 +2866,11 @@ function diagRenderEnv() {
   if (!el) return;
   const d = diagCollectMobile();
   const lines = [
-    '连接状态：' + (d.connected ? '已连接' : '未连接') + '（' + d.server_mode + ' 模式）',
+    '连接状态：' + (d.connected ? '已连接' : '未连接') + '（' + d.server_mode + ' 模式）' +
+      (d.ws_latency_ms ? ' · 延迟 ' + d.ws_latency_ms + 'ms' : ''),
     '屏幕：' + d.viewport + ' · 方向 ' + d.orientation + '° · 分级 ' + d.tier,
+    '传感器：' + (d.native_sensor || (d.gyro_native ? '原生桥接' : '浏览器姿态')) +
+      (d.native_sensor_registered ? '（已注册）' : ''),
     'WebView：' + (d.webview_version || '未知') + ' · ' + d.ua.slice(0, 90),
     '陀螺仪：原生 ' + (d.gyro_native ? '支持' : '不支持') + ' · Web ' + (d.gyro_web_active ? '启用' : '关闭'),
     '最近异常：' + (d.errors.length ? d.errors.length + ' 条' : '无'),
@@ -2859,6 +2916,8 @@ async function diagUpload() {
   if (out) out.textContent = '正在脱敏收集并生成诊断报告…';
   try {
     const d = diagCollectMobile();
+    const shotEl = $('diagShot');
+    if (shotEl && shotEl.checked) d.screenshot_base64 = await diagCaptureShot();
     const r1 = await fetch(diagApiUrl('/api/diagnostics'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mobile: d, user_note: note }),
@@ -2870,12 +2929,14 @@ async function diagUpload() {
       body: JSON.stringify({ user_note: note }),
     });
     const j2 = await r2.json();
+    const code = j2.diag_code || j1.diag_code || '';
     if (j2.ok) {
-      if (out) out.textContent = '上传成功！诊断报告已发送给接收端。';
+      if (out) out.textContent = '上传成功！诊断码：' + code + '\n可把诊断码发给作者快速定位。';
       toast('诊断日志已上传');
     } else {
       const text = j2.text || await diagFetchReportText(note);
       if (out) out.textContent = (j2.detail || '未配置上传地址，已在本机生成报告。') +
+        (code ? '\n诊断码：' + code : '') +
         '\n\n请点「复制诊断摘要」或「去 GitHub 反馈」把报告发给作者。';
       window.__diagLastText = text;
       toast('已生成脱敏诊断报告');
@@ -2916,6 +2977,53 @@ async function diagIssue() {
     if (out) out.textContent = '准备反馈失败：' + (e && e.message ? e.message : e);
   }
 }
+/* ---------- 连接诊断（本地查看，不上传） ---------- */
+let connDiagText = '';
+async function connDiagOpen() {
+  openSheet($('connDiagSheet'));
+  await connDiagRefresh();
+}
+async function connDiagRefresh() {
+  const env = $('connDiagEnv'), res = $('connDiagResult');
+  if (env) env.textContent = '正在读取连接信息…';
+  if (res) res.textContent = '';
+  diagPing();
+  try {
+    const r = await fetch(diagApiUrl('/api/diagnostics/network'), { cache: 'no-store' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ('HTTP ' + r.status));
+    const mob = diagCollectMobile();
+    const lines = [
+      '【电脑端】',
+      '主地址：' + (d.ip || '?') + ':' + d.https_port,
+      '备选地址：' + ((d.lan_ips || []).join('、') || '无'),
+      '证书 SAN：' + ((d.cert_san || []).join('、') || '未知') + '（剩余 ' + (d.cert_days || '?') + ' 天）',
+      '手柄模式：' + (d.pad_mode || '?') + ' · ViGEmBus：' + (d.vigem_bus || '?'),
+      '手机连接：' + (d.connected ? '已连接' : '未连接') + (d.phone_addr ? '（' + d.phone_addr + '）' : ''),
+      '',
+      '【手机端】',
+      '连接状态：' + (mob.connected ? '已连接' : '未连接') +
+        ' · WebSocket 延迟 ' + (mob.ws_latency_ms ? mob.ws_latency_ms + 'ms' : '待测'),
+      '屏幕：' + mob.viewport + ' · 方向 ' + mob.orientation + '° · 分级 ' + mob.tier,
+      'WebView：' + (mob.webview_version || '未知') + ' · ' + mob.ua.slice(0, 100),
+      '陀螺仪：' + (mob.native_sensor || (mob.gyro_native ? '原生桥接' : '浏览器姿态')) +
+        (mob.native_sensor_registered ? '（已注册）' : ''),
+      '最近异常：' + (mob.errors.length ? mob.errors.length + ' 条' : '无'),
+    ];
+    if (mob.last_disconnect) lines.push('上次断连：' + mob.last_disconnect);
+    if (d.notice) lines.push('环境提示：' + d.notice);
+    if ((d.recent_events || []).length) {
+      lines.push('', '【最近事件】');
+      lines.push(...d.recent_events.slice(-6));
+    }
+    connDiagText = lines.join('\n');
+    if (env) env.textContent = connDiagText;
+  } catch (e) {
+    const msg = '读取连接诊断失败：' + (e && e.message ? e.message : e);
+    if (env) env.textContent = msg;
+    connDiagText = msg;
+  }
+}
 function openSheet(el) {
   closeSheets();
   $('mask').classList.remove('hidden');
@@ -2939,6 +3047,8 @@ function closeSheets() {
   if (up) up.classList.add('hidden');
   const dg = $('diagSheet');
   if (dg) dg.classList.add('hidden');
+  const cd = $('connDiagSheet');
+  if (cd) cd.classList.add('hidden');
 }
 
 function markCustom() {
@@ -2984,6 +3094,24 @@ function bindSettings() {
   if (diagCopyBtn) diagCopyBtn.addEventListener('click', diagCopy);
   const diagIssueBtn = $('diagIssueBtn');
   if (diagIssueBtn) diagIssueBtn.addEventListener('click', diagIssue);
+  const connDiagBtn = $('connDiagBtn');
+  if (connDiagBtn) connDiagBtn.addEventListener('click', connDiagOpen);
+  const connDiagRefreshBtn = $('connDiagRefreshBtn');
+  if (connDiagRefreshBtn) connDiagRefreshBtn.addEventListener('click', connDiagRefresh);
+  const connDiagCopyBtn = $('connDiagCopyBtn');
+  if (connDiagCopyBtn) connDiagCopyBtn.addEventListener('click', async () => {
+    try {
+      await diagCopyText(connDiagText);
+      const r = $('connDiagResult');
+      if (r) r.textContent = '连接诊断已复制到剪贴板。';
+      toast('连接诊断已复制');
+    } catch (e) {
+      const r = $('connDiagResult');
+      if (r) r.textContent = '复制失败：' + (e && e.message ? e.message : e);
+    }
+  });
+  const connDiagUploadBtn = $('connDiagUploadBtn');
+  if (connDiagUploadBtn) connDiagUploadBtn.addEventListener('click', diagOpen);
   const updOpenBtn = $('updOpenBtn');
   if (updOpenBtn) updOpenBtn.addEventListener('click', () => {
     const url = $('updVer').dataset.url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';

@@ -27,14 +27,19 @@ ISSUE_URL = (
 )
 APP_NAME = "Crystal Wheel"
 DEFAULT_TAG = "v2.0.2"
+# 内置接收端：用户零配置即可一键上传脱敏诊断报告；如需关闭可在设置中把上传地址清空
+DEFAULT_UPLOAD_URL = "https://cw-diagnostics.app.workbuddy.host/api/diagnostics?sharecode=67NGZENCPO"
 MAX_NOTE_LEN = 1000
 MAX_LOG_CHARS = 24000
+CRASH_LOG_NAME = "crash.log"
+CRASH_PENDING_NAME = "crash.pending"
+CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # 去掉易混淆的 I/O/0/1
 
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _MAC_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b")
 _EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
 _PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
-_WIN_USER_RE = re.compile(r"(?i)([A-Za-z]:\\Users\\)([^\\\s\"'<>|]+)")
+_WIN_USER_RE = re.compile(r"(?i)([A-Za-z]:\\{1,2}Users\\{1,2})([^\\\s\"'<>|]+)")
 _POSIX_USER_RE = re.compile(r"(/Users/|/home/)([^/\s\"'<>|]+)")
 _SECRET_RE = re.compile(
     r"(?i)\b(token|password|passwd|secret|api[_-]?key|authorization|bearer)\b"
@@ -75,6 +80,47 @@ def redact(text: str, pair: str = "") -> str:
     s = _PHONE_RE.sub("<phone>", s)
     s = _IPV4_RE.sub(lambda m: mask_ip(m.group(0)), s)
     return s
+
+
+def new_code() -> str:
+    """生成 6 位诊断码（方便用户在群里报码对应到服务端报告）。"""
+    import secrets
+    return "".join(secrets.choice(CODE_CHARS) for _ in range(6))
+
+
+def log_crash(data_dir: Path | str, exc, where: str = "", extra: str = "") -> str:
+    """未捕获异常落盘到 crash.log，并留下 crash.pending 供下次启动提示。"""
+    import traceback
+    d = Path(data_dir)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)) if isinstance(exc, BaseException) else str(exc)
+        block = ("\n===== %s | %s =====\n%s%s\n" % (
+            _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), where or "exception",
+            ("extra: %s\n" % extra) if extra else "", tb))
+        with open(d / CRASH_LOG_NAME, "a", encoding="utf-8") as f:
+            f.write(redact(block))
+        summary = redact(("%s: %s" % (where or type(exc).__name__, exc)).strip()[:500])
+        (d / CRASH_PENDING_NAME).write_text(summary, encoding="utf-8")
+        return summary
+    except Exception:
+        return ""
+
+
+def pending_crash(data_dir: Path | str) -> str:
+    """返回上次异常退出的摘要；没有则返回空串。"""
+    try:
+        p = Path(data_dir) / CRASH_PENDING_NAME
+        return p.read_text(encoding="utf-8").strip() if p.is_file() else ""
+    except Exception:
+        return ""
+
+
+def clear_pending_crash(data_dir: Path | str) -> None:
+    try:
+        (Path(data_dir) / CRASH_PENDING_NAME).unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 def _tag_from(data_dir: Path | str) -> str:
@@ -201,16 +247,23 @@ def build_report(
             "last_client": redact(str(getattr(hub, "last_client", "")), pair),
         }
     note = redact(str(user_note or "").strip()[:MAX_NOTE_LEN], pair)
+    shot_b64 = ""
+    if isinstance(mobile, dict):
+        shot_b64 = str(mobile.get("screenshot_base64") or "")
+        mobile = {k: v for k, v in mobile.items() if k != "screenshot_base64"}
     mob = _safe_dict(mobile) if mobile else {}
     if isinstance(mob, dict):
         mob = {k: (redact(v, pair) if isinstance(v, str) else v) for k, v in mob.items()}
     return {
+        "diag_code": new_code(),
         "generated_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "user_note": note,
         "env": env,
         "server": server_info,
         "recent_events": [redact(str(x), pair) for x in (recent_events or [])[-60:]],
         "mobile": mob,
+        "screenshot_base64": shot_b64[:3 * 1024 * 1024],
+        "crash_tail": [redact(x, pair) for x in _tail_lines(d / CRASH_LOG_NAME, 6000)],
         "log_tail": [redact(x, pair) for x in _tail_lines(log_file)],
     }
 
@@ -218,7 +271,10 @@ def build_report(
 def format_report(report: dict) -> str:
     """生成适合复制/粘贴到 Issue 或聊天窗口的纯文本报告。"""
     lines = ["=== Crystal Wheel · 掌舵 诊断报告 ==="]
+    lines.append("诊断码: %s" % (report.get("diag_code") or "-"))
     lines.append("时间: %s" % report.get("generated_at", ""))
+    if report.get("screenshot_file"):
+        lines.append("截图: %s" % report["screenshot_file"])
     note = report.get("user_note") or "(未填写)"
     lines.append("问题描述: %s" % note)
     env = report.get("env") or {}
@@ -249,6 +305,11 @@ def format_report(report: dict) -> str:
         lines.append("")
         lines.append("[关键事件]")
         lines.extend("  " + x for x in ev[-30:])
+    crash = report.get("crash_tail") or []
+    if crash:
+        lines.append("")
+        lines.append("[崩溃异常记录（已脱敏）]")
+        lines.extend(crash[-30:])
     tail = report.get("log_tail") or []
     if tail:
         lines.append("")
@@ -266,8 +327,33 @@ def save_report(report: dict, data_dir: Path | str) -> tuple[Path, Path]:
     stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     txt_path = d / ("report-%s.txt" % stamp)
     json_path = d / ("report-%s.json" % stamp)
-    txt_path.write_text(format_report(report), encoding="utf-8")
-    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    local = dict(report)
+    shot = str(local.pop("screenshot_base64", "") or "")
+    code = str(local.get("diag_code") or new_code())
+    local["diag_code"] = code
+    if shot:
+        try:
+            import base64
+            raw = base64.b64decode(shot.split(",", 1)[-1], validate=True)
+            if raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) <= 2 * 1024 * 1024:
+                shot_path = d / (code + ".png")
+                shot_path.write_bytes(raw)
+                local["screenshot_file"] = shot_path.name
+        except Exception:
+            pass
+    txt_path.write_text(format_report(local), encoding="utf-8")
+    json_path.write_text(json.dumps(local, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        code = report.get("diag_code") or new_code()
+        report["diag_code"] = code
+        code_file = d / "codes.json"
+        codes = json.loads(code_file.read_text(encoding="utf-8")) if code_file.is_file() else {}
+        codes[code] = {"file": txt_path.name, "at": report.get("generated_at", ""),
+                       "note": str(report.get("user_note") or "")[:120]}
+        code_file.write_text(json.dumps(dict(list(codes.items())[-100:]), ensure_ascii=False, indent=2),
+                             encoding="utf-8")
+    except Exception:
+        pass
     try:
         files = sorted(d.glob("report-*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
         for old in files[20:]:
@@ -279,20 +365,30 @@ def save_report(report: dict, data_dir: Path | str) -> tuple[Path, Path]:
 
 
 def load_upload_url(data_dir: Path | str, override: str = "") -> str:
-    """上传地址优先级：本次传入 > 环境变量 > 用户设置 > 本地配置文件。"""
+    """上传地址优先级：本次传入 > 环境变量 > 用户配置 > 内置接收端。
+
+    用户显式把上传地址设为 "" 时视为关闭上传（不回退到内置地址）。
+    """
     u = str(override or "").strip()
-    if not u:
-        u = str(os.environ.get("CRYSTALWHEEL_DIAG_UPLOAD_URL") or "").strip()
-    if not u:
+    if u:
+        return u if _valid_upload_url(u) else ""
+    u = str(os.environ.get("CRYSTALWHEEL_DIAG_UPLOAD_URL") or "").strip()
+    if u:
+        return u if _valid_upload_url(u) else ""
+    cfg = Path(data_dir) / "diagnostics.json"
+    if cfg.is_file():
         try:
-            cfg = Path(data_dir) / "diagnostics.json"
-            if cfg.is_file():
-                u = str(json.loads(cfg.read_text(encoding="utf-8")).get("upload_url") or "").strip()
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            if "upload_url" in data:
+                u = str(data.get("upload_url") or "").strip()
+                return u if (not u or _valid_upload_url(u)) else ""
         except Exception:
             pass
-    if u and not (u.startswith("https://") or u.startswith("http://127.0.0.1") or u.startswith("http://localhost")):
-        return ""  # 拒绝明文公网 HTTP，防止日志泄露
-    return u
+    return DEFAULT_UPLOAD_URL
+
+
+def _valid_upload_url(u: str) -> bool:
+    return u.startswith("https://") or u.startswith("http://127.0.0.1") or u.startswith("http://localhost")
 
 
 def set_upload_url(data_dir: Path | str, url: str) -> str:
@@ -310,7 +406,8 @@ def upload_report(report: dict, data_dir: Path | str, endpoint: str = "", timeou
     """用户确认后上传脱敏报告。未配置地址时仅保存本地报告，不擅自外发。"""
     txt_path, json_path = save_report(report, data_dir)
     url = load_upload_url(data_dir, endpoint)
-    out = {"ok": False, "configured": bool(url), "saved": str(txt_path), "detail": ""}
+    out = {"ok": False, "configured": bool(url), "saved": str(txt_path),
+           "diag_code": report.get("diag_code") or "", "detail": ""}
     if not url:
         out["detail"] = "未配置上传地址，已在本机生成脱敏诊断报告，可直接复制或保存后发给作者。"
         return out

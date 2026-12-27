@@ -3,6 +3,9 @@ package com.pocketwheel.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.view.PixelCopy;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.hardware.Sensor;
@@ -13,6 +16,8 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.View;
 import android.view.Window;
@@ -37,6 +42,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.io.ByteArrayOutputStream;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -117,12 +123,19 @@ public class MainActivity extends Activity {
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setTextZoom(100);
 
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.addJavascriptInterface(new Bridge(), "PW");
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
                 onSetup = url != null && url.startsWith("file:///android_asset/");
+                if (!onSetup) {
+                    // 标记原生 APK 环境：MIUI 等定制 WebView 的嵌套滚动与浏览器不同，
+                    // 页面据此启用 JS 透明滚动接管，彻底避免设置页滑不动
+                    view.evaluateJavascript(
+                            "window.__PW_APK__=true;document.body&&document.body.classList.add('pw-apk')", null);
+                }
                 if (!onSetup && altTimeout != null) {
                     web.removeCallbacks(altTimeout);
                     altTimeout = null;
@@ -673,6 +686,68 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (msg != null) Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
             });
+        }
+
+        @JavascriptInterface
+        public String sensorInfo() {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("nativeBridge", true);
+                o.put("android", Build.VERSION.RELEASE);
+                o.put("sdk", Build.VERSION.SDK_INT);
+                o.put("sensorRegistered", sensorRegistered);
+                o.put("sensorWanted", sensorWanted);
+                o.put("sensorName", rotationSensor != null ? rotationSensor.getName() : "none");
+                o.put("sensorType", rotationSensor != null ? rotationSensor.getType() : -1);
+                o.put("sensorVendor", rotationSensor != null ? rotationSensor.getVendor() : "");
+                return o.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void captureScreen(final String callback) {
+            runOnUiThread(() -> {
+                try {
+                    final int w = web.getWidth(), h = web.getHeight();
+                    if (w <= 0 || h <= 0) { jsCaptureResult(callback, ""); return; }
+                    final Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        PixelCopy.request(getWindow(), bmp, result -> {
+                            jsCaptureResult(callback, result == PixelCopy.SUCCESS ? encodePng(bmp) : "");
+                        }, new Handler(Looper.getMainLooper()));
+                    } else {
+                        @SuppressWarnings("deprecation")
+                        android.graphics.Picture pic = web.capturePicture();
+                        pic.draw(new Canvas(bmp));
+                        jsCaptureResult(callback, encodePng(bmp));
+                    }
+                } catch (Exception e) {
+                    jsCaptureResult(callback, "");
+                }
+            });
+        }
+    }
+
+    private static String encodePng(Bitmap bmp) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.PNG, 80, out);
+            return "data:image/png;base64," + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void jsCaptureResult(String callback, String data) {
+        try {
+            if (callback != null && !callback.isEmpty()) {
+                final String js = callback + "(" + JSONObject.quote(data) + ")";
+                web.evaluateJavascript(js, null);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "captureScreen callback failed: " + e);
         }
     }
 
