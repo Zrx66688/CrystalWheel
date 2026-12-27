@@ -1,5 +1,7 @@
 # Crystal Wheel · 掌舵
 
+> **遇到 Bug？也可以下载源码，让 AI 在本地帮你修复**：修好后请让 AI 描述**修复的问题和过程**，发送至邮箱 `qwer1653Zhu@Gmail.com` 或 QQ `2213913336`，作者核对后会合并进后续版本。
+
 把手机变成电脑游戏方向盘：手机端提供虚拟方向盘、线性踏板和自定义按键，通过局域网 HTTPS / WebSocket 把操作实时发给电脑端，电脑端用 ViGEmBus 虚拟 Xbox 360 手柄（XInput）输出给游戏。
 
 针对 **Euro Truck Simulator 2 / American Truck Simulator** 做了适配：车辆仪表遥测、按键状态同步。
