@@ -661,9 +661,22 @@ class MainWindow(QMainWindow):
 
     # ---------------- 一键启动欧卡2 ----------------
     def _launch_ets2(self) -> None:
+        """启动成功完全静默；仅在真正失败时弹窗说明原因与解决方案。"""
+        def fail(reason: str) -> None:
+            self.srv.log("启动欧卡2失败: " + reason)
+            QMessageBox.warning(
+                self, "启动欧卡2失败",
+                "原因：%s\n\n解决方案：\n"
+                "1. 确认已安装欧卡2，且 eurotrucks2.exe 路径有效（通常在 Steam 库目录的 bin\\win_x64 下）；\n"
+                "2. 若提示权限不足或拒绝访问，右键以管理员身份运行 CrystalWheel.exe，并检查杀毒软件是否拦截；\n"
+                "3. 若游戏启动后立刻退出，先手动双击 eurotrucks2.exe，确认 DirectX / VC++ 运行库齐全；\n"
+                "4. 也可直接在 Steam 库中启动欧卡2，本程序会自动识别并切换虚拟手柄。"
+                % reason[:240],
+            )
+
         try:
             if getattr(self.srv, "_ets2_running", lambda: False)():
-                QMessageBox.information(self, "启动欧卡2", "欧卡2 已在运行，无需重复启动。")
+                self.srv.log("欧卡2 已在运行，跳过重复启动")
                 return
             exe = find_ets2_exe(self.srv, self._ui_settings.get("ets2_exe", ""))
             if exe is None:
@@ -674,17 +687,29 @@ class MainWindow(QMainWindow):
                     return
                 exe = Path(chosen)
                 if exe.name.lower() != "eurotrucks2.exe":
-                    QMessageBox.warning(self, "启动欧卡2", "请选择欧卡2 主程序 eurotrucks2.exe。")
+                    QMessageBox.warning(
+                        self, "启动欧卡2失败",
+                        "原因：选择的文件不是欧卡2 主程序 eurotrucks2.exe。\n\n"
+                        "解决方案：请在游戏安装目录的 bin\\win_x64 下选择 eurotrucks2.exe，"
+                        "或直接在 Steam 库中启动欧卡2。")
                     return
                 self._ui_settings["ets2_exe"] = str(exe)
                 self._save_ui_settings()
             deploy_telemetry_to_exe(self.srv, exe)
-            subprocess.Popen([str(exe)], cwd=str(exe.parent), close_fds=True)
+            proc = subprocess.Popen([str(exe)], cwd=str(exe.parent), close_fds=True)
+            # 短暂观察是否秒退；正常启动全程静默
+            for _ in range(6):
+                time.sleep(0.1)
+                QApplication.processEvents()
+                if proc.poll() is not None:
+                    break
+            rc = proc.poll()
+            if rc is not None and rc != 0:
+                fail("游戏进程启动后立即退出（退出码 %s），可能是缺少运行库、文件损坏或被安全软件拦截。" % rc)
+                return
             self.srv.log("已启动欧卡2: " + str(exe))
-            QMessageBox.information(self, "启动欧卡2", "已自动识别并启动欧卡2：\n" + str(exe))
         except Exception as exc:
-            self.srv.log("启动欧卡2失败: %r" % (exc,))
-            QMessageBox.warning(self, "启动欧卡2", "启动失败：%r" % (exc,))
+            fail("%r" % (exc,))
 
     def _show_tutorial(self) -> None:
         dlg = QDialog(self)
