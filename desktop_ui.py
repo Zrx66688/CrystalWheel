@@ -323,7 +323,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(ic)
         brand = QLabel(
             '<span style="font-size:21px;font-weight:800;letter-spacing:2px;color:#f8eef4">'
-            'PHONE<b style="color:#ffa1d6">WHEEL</b></span>'
+            'CRYSTAL <b style="color:#ffa1d6">WHEEL</b></span>'
             '<span style="font-size:13px;color:#a58c98;letter-spacing:3px">　掌 舵 · 电脑端</span>')
         brand.setObjectName("brand")
         brand.setTextFormat(Qt.TextFormat.RichText)

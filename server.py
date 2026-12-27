@@ -2389,7 +2389,7 @@ td:last-child{color:#e0d0d8}
 <body>
 <div class="wrap">
   <header>
-    <div class="logo">CRYSTAL<b>WHEEL</b><small>掌舵 · 电脑端</small></div>
+    <div class="logo">CRYSTAL <b>WHEEL</b><small>掌舵 · 电脑端</small></div>
     <div class="hright">
       <div id="badge" class="badge"><span class="dot"></span><span id="badgeText">等待手机连接</span></div>
       <button class="copy" id="tutBtn">使用教程</button>
