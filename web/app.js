@@ -255,6 +255,8 @@ const DEFAULT_CFG = {
   // 视野操控（右上方触控板 + 可选手机陀螺仪）
   lookSens: 1.4, lookBack: 1, lookFlipX: false, lookFlipY: false,
   gyroLook: false, gyroSens: 1.0,
+  // 陀螺仪控制方向盘（与 gyroLook 互斥，开启后 UI 变为左侧刹车、右侧油门）
+  gyroSteer: false, gyroSteerSens: 1.0,
   // 功能按键映射（动作 id → 键盘键 id）、自定义按键、用户新增备选按键、空位名字、方向盘上方与中央按键布局
   keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], candidates: [], slotLabels: ['', ''],
   wheelKeys: WHEEL_KEYS.slice(), actionOrder: ACTION_ORDER_DEFAULT.slice()
@@ -298,6 +300,10 @@ function loadCfg() {
       c.lookFlipY = !!c.lookFlipY;
       c.gyroLook = !!c.gyroLook;
       c.gyroSens = clamp(+c.gyroSens || 1, 0.05, 3);
+      c.gyroSteer = !!c.gyroSteer;
+      c.gyroSteerSens = clamp(+c.gyroSteerSens || 1, 0.05, 3);
+      // 两者互斥：同时开启时以陀螺仪转向为准（用户最后一次保存的选择）
+      if (c.gyroSteer) c.gyroLook = false;
       if (!HEX_RE.test(c.accent || '')) c.accent = DEFAULT_CFG.accent;
       if (!HEX_RE.test(c.accent2 || '')) c.accent2 = DEFAULT_CFG.accent2;
       if (!THEMES.some((t) => t.id === c.theme)) c.theme = 'custom';
@@ -397,6 +403,8 @@ let lookTouching = false;
 let lookRet = null;             // 回正动画 {x0, y0, t0, dur}；null = 未在回正
 // 陀螺仪视野：与触控板输出叠加，互不干扰
 let gyroLookX = 0, gyroLookY = 0;
+// 陀螺仪转向：-1..1（右正左负），与陀螺仪视野互斥、共用同一套传感器与方向映射
+let gyroSteerVal = 0;
 let serverMode = 'pad';         // 服务端输出模式：pad（虚拟手柄）/ keyboard（兼容模式）
 // 遥测（服务端推来的车辆仪表数据）
 let tele = { state: 'off' };
@@ -424,6 +432,7 @@ function shape(n) {
 }
 function computeSteer() {
   const half = (cfg.lock || 1080) / 2;
+  if (cfg.gyroSteer) return shape(gyroSteerVal) / steerRatio;
   return shape(clamp(wheelAngle, -half, half) / half) / steerRatio;
 }
 function applyPedal(v) {
@@ -543,6 +552,7 @@ function setupWheel() {
   el.addEventListener('lostpointercapture', end);
 }
 function centerWheel() {
+  if (cfg.gyroSteer) { calibrateGyro(); return; }
   wheelAngle = 0;
   steerTarget = 0;
   steerDisp = 0;
@@ -652,9 +662,10 @@ function setupLook() {
   updateLookKnob(true);
 }
 
-/* ---------- 手机陀螺仪视野（相对校准姿态，与触控板叠加） ---------- */
-const GYRO_YAW_SPAN = 28;      // 度：水平满偏基准角度（越小越灵敏）
-const GYRO_PITCH_SPAN = 22;    // 度：垂直满偏基准角度
+/* ---------- 手机陀螺仪（视野 / 方向盘，互斥，共用同一套传感器与方向映射） ---------- */
+const GYRO_YAW_SPAN = 28;      // 度：视野水平满偏基准角度（越小越灵敏）
+const GYRO_PITCH_SPAN = 22;    // 度：视野垂直满偏基准角度
+const GYRO_STEER_SPAN = 30;    // 度：方向盘满舵基准角度（灵敏度 1.0 时右转 30° 打满）
 let gyroActive = false;
 let nativeGyroSeen = false;    // 收到原生旋转矢量数据后忽略 Web deviceorientation，避免双源
 let gyroWebBase = null;        // Web 事件的姿态基准 {beta, gamma}
@@ -667,36 +678,94 @@ function screenAngleDeg() {
 function wrapDeg(d) {
   return ((d + 180) % 360 + 360) % 360 - 180;
 }
+// 由设备轴增量求「视觉向右转」yaw 与「视觉向上」pitch（两种模式严格同源，保证方向一致）
+function gyroYawPitch(ax, ay) {
+  const ang = ((screenAngleDeg() % 360) + 360) % 360;
+  if (ang === 90) return { yaw: -ax, pitch: -ay };
+  if (ang === 270) return { yaw: ax, pitch: ay };
+  if (ang === 180) return { yaw: -ay, pitch: ax };
+  return { yaw: ay, pitch: -ax };
+}
 function applyGyroAxes(ax, ay) {
   // ax / ay：相对校准姿态、绕设备 X / Y 轴的右手法则旋转角（度）
   //   +ax：设备顶部朝屏幕外（朝用户）倾；+ay：设备右侧朝下倾
   // 视野语义：手机往右转 → 小球往右；屏幕顶部朝用户倾（低头看地面）→ 小球往下
-  // 即 yaw = 绕「视觉上」轴的正向旋转，pitch = -绕「视觉右」轴的正向旋转
+  // 转向语义：手机往右转 → 方向盘往右打（yaw 正 = 右转，与视野检测方向严格一致）
   // 屏幕各旋转角下视觉右/上轴对应的设备轴（Android remapCoordinateSystem 约定）：
   //   0°: 右=+X 上=+Y ｜ 90°: 右=+Y 上=-X ｜ 180°: 右=-X 上=-Y ｜ 270°: 右=-Y 上=+X
-  const ang = ((screenAngleDeg() % 360) + 360) % 360;
-  let yaw, pitch;
-  if (ang === 90) { yaw = -ax; pitch = -ay; }
-  else if (ang === 270) { yaw = ax; pitch = ay; }
-  else if (ang === 180) { yaw = -ay; pitch = ax; }
-  else { yaw = ay; pitch = -ax; }
-  const s = clamp(+cfg.gyroSens || 1, 0.05, 3);
-  gyroLookX = clamp((yaw / GYRO_YAW_SPAN) * s, -1, 1);
-  gyroLookY = clamp((pitch / GYRO_PITCH_SPAN) * s, -1, 1);
-  updateLookKnob(false);
-  send(false);
+  const { yaw, pitch } = gyroYawPitch(ax, ay);
+  if (cfg.gyroLook) {
+    const s = clamp(+cfg.gyroSens || 1, 0.05, 3);
+    gyroLookX = clamp((yaw / GYRO_YAW_SPAN) * s, -1, 1);
+    gyroLookY = clamp((pitch / GYRO_PITCH_SPAN) * s, -1, 1);
+    updateLookKnob(false);
+    send(false);
+  } else if (cfg.gyroSteer) {
+    const s = clamp(+cfg.gyroSteerSens || 1, 0.05, 3);
+    gyroSteerVal = clamp((yaw / GYRO_STEER_SPAN) * s, -1, 1);
+    quickSteer();
+    updateGyroSteerUI();
+  }
+}
+function updateGyroSteerUI() {
+  const tip = $('gyroSteerTip');
+  if (!tip) return;
+  const deg = Math.round(Math.abs(gyroSteerVal) * ((cfg.lock || 1080) / 2));
+  const txt = Math.abs(gyroSteerVal) < 0.015 ? '陀螺仪转向 · 回正'
+    : (gyroSteerVal > 0 ? '陀螺仪转向 · 右 ' : '陀螺仪转向 · 左 ') + deg + '°';
+  if (tip.textContent !== txt) tip.textContent = txt;
+  // 中央仪表下方也显示当前转向角（方向盘隐藏时仍有直观反馈）
+  const arc = $('wArc');
+  if (arc && cfg.gyroSteer) {
+    const half = (cfg.lock || 1080) / 2;
+    const arcDeg = clamp(gyroSteerVal, -1, 1) * WC.span;
+    const show = Math.abs(arcDeg) >= 0.8;
+    arc.setAttribute('d', show ? arcAt(WC.cx, WC.cy, WC.r, 0, arcDeg) : 'M 0 0');
+    arc.setAttribute('stroke', arcDeg >= 0 ? 'var(--pink)' : 'var(--violet)');
+    arc.setAttribute('opacity', show ? 1 : 0);
+  }
+}
+// 陀螺仪转向布局：刹车滑块移到屏幕左侧，油门留在右侧，滑块大小不变
+function syncGyroSteerLayout() {
+  const on = !!cfg.gyroSteer;
+  document.body.classList.toggle('gyro-steer', on);
+  const brake = $('brake'), slot = $('brakeSlot'), pedals = $('pedals');
+  if (brake && slot && pedals) {
+    if (on) {
+      if (brake.parentElement !== slot) slot.appendChild(brake);
+    } else {
+      if (brake.parentElement !== pedals) pedals.insertBefore(brake, $('gear'));
+    }
+  }
+  if (on) {
+    wheelAngle = 0;
+    wheelUi.arcKey = '';
+  } else {
+    gyroSteerVal = 0;
+    wheelUi.arcKey = '';
+  }
+  updateWheelVisual(true);
+  updateGyroSteerUI();
 }
 function onWebOrientation(e) {
-  if (!cfg.gyroLook || nativeGyroSeen || e.beta == null || e.gamma == null) return;
+  if (!(cfg.gyroLook || cfg.gyroSteer) || nativeGyroSeen || e.beta == null || e.gamma == null) return;
   if (!gyroWebBase) gyroWebBase = { beta: e.beta, gamma: e.gamma };
   applyGyroAxes(wrapDeg(e.beta - gyroWebBase.beta), wrapDeg(e.gamma - gyroWebBase.gamma));
 }
 function syncGyroCalBtns() {
-  document.querySelectorAll('.gyro-cal').forEach((el) => el.classList.toggle('hidden', !cfg.gyroLook));
+  const on = !!(cfg.gyroLook || cfg.gyroSteer);
+  const txt = cfg.gyroSteer ? '以当前姿态校准方向盘' : '以当前姿态校准视野';
+  document.querySelectorAll('.gyro-cal').forEach((el) => {
+    el.classList.toggle('hidden', !on);
+    if (el.id === 'gyroCalBtn') el.textContent = txt;
+    else el.title = txt;
+  });
 }
 function calibrateGyro() {
   gyroWebBase = null;
   gyroLookX = gyroLookY = 0;
+  gyroSteerVal = 0;
+  wheelAngle = 0;
   try {
     if (window.PW && typeof window.PW.calibrate === 'function') window.PW.calibrate();
     if (typeof DeviceOrientationEvent !== 'undefined' &&
@@ -705,17 +774,30 @@ function calibrateGyro() {
     }
   } catch (_) {}
   updateLookKnob(true);
-  send(true);
-  toast('视野已回正校准');
+  updateGyroSteerUI();
+  quickSteer();
+  toast(cfg.gyroSteer ? '方向盘已回正校准' : '视野已回正校准');
 }
 function syncGyroLook() {
-  const want = !!cfg.gyroLook && running && serverMode !== 'keyboard';
-  if (want === gyroActive) return;
+  // 陀螺仪视野在键盘兼容模式下锁定；陀螺仪转向仍可用（lx 在键盘模式映射为左右方向键）
+  const want = running && (!!cfg.gyroSteer || (!!cfg.gyroLook && serverMode !== 'keyboard'));
+  if (want === gyroActive) {
+    // 传感器保持开启，但模式互斥切换时清零另一通道的残留量
+    if (!cfg.gyroLook && (gyroLookX || gyroLookY)) {
+      gyroLookX = gyroLookY = 0;
+      updateLookKnob(true);
+      send(true);
+    }
+    if (!cfg.gyroSteer) gyroSteerVal = 0;
+    syncGyroSteerLayout();
+    return;
+  }
   gyroActive = want;
   if (want) {
     nativeGyroSeen = false;
     gyroWebBase = null;
     gyroLookX = gyroLookY = 0;
+    gyroSteerVal = 0;
     try { if (window.PW && typeof window.PW.startSensor === 'function') window.PW.startSensor(); } catch (_) {}
     if (!gyroWebListener) {
       gyroWebListener = onWebOrientation;
@@ -723,18 +805,20 @@ function syncGyroLook() {
     }
   } else {
     gyroLookX = gyroLookY = 0;
+    gyroSteerVal = 0;
     if (gyroWebListener) {
       window.removeEventListener('deviceorientation', gyroWebListener, true);
       gyroWebListener = null;
     }
     try { if (window.PW && typeof window.PW.stopSensor === 'function') window.PW.stopSensor(); } catch (_) {}
   }
+  syncGyroSteerLayout();
   updateLookKnob(true);
   send(true);
 }
 // APK 原生旋转矢量传感器回调（稳定、不受磁力计干扰）
 window.__pwNatOrient = (ax, ay) => {
-  if (!cfg.gyroLook || !gyroActive) return;
+  if (!(cfg.gyroLook || cfg.gyroSteer) || !gyroActive) return;
   nativeGyroSeen = true;
   applyGyroAxes(ax, ay);
 };
@@ -2102,7 +2186,12 @@ function syncSettingsUI() {
   $('gyroSens').value = cfg.gyroSens;
   $('gyroSensVal').textContent = (+cfg.gyroSens).toFixed(2).replace(/0$/, '');
   $('gyroSensRow').classList.toggle('off', !cfg.gyroLook);
+  $('gyroSteer').checked = !!cfg.gyroSteer;
+  $('gyroSteerSens').value = cfg.gyroSteerSens;
+  $('gyroSteerSensVal').textContent = (+cfg.gyroSteerSens).toFixed(2).replace(/0$/, '');
+  $('gyroSteerSensRow').classList.toggle('off', !cfg.gyroSteer);
   syncGyroCalBtns();
+  syncGyroSteerLayout();
   const ap = $('accentPick'), ap2 = $('accent2Pick');
   if (ap) ap.value = cfg.accent;
   if (ap2) ap2.value = cfg.accent2;
@@ -2303,15 +2392,30 @@ function bindSettings() {
     syncSettingsUI();
   });
 
-  // 陀螺仪视野（全局设置，不随预设重置）
+  // 陀螺仪视野 / 陀螺仪转向（互斥，全局设置，不随预设重置）
   $('gyroLook').addEventListener('change', (e) => {
     cfg.gyroLook = e.target.checked;
+    if (cfg.gyroLook) cfg.gyroSteer = false;
     saveCfg();
     syncGyroLook();
     syncSettingsUI();
+    toast(cfg.gyroLook ? '已开启陀螺仪视野（已关闭陀螺仪转向）' : '已关闭陀螺仪视野');
   });
   $('gyroSens').addEventListener('input', (e) => {
     cfg.gyroSens = +e.target.value;
+    saveCfg();
+    syncSettingsUI();
+  });
+  $('gyroSteer').addEventListener('change', (e) => {
+    cfg.gyroSteer = e.target.checked;
+    if (cfg.gyroSteer) cfg.gyroLook = false;
+    saveCfg();
+    syncGyroLook();
+    syncSettingsUI();
+    toast(cfg.gyroSteer ? '已开启陀螺仪转向（已关闭陀螺仪视野）· 请点校准回正' : '已关闭陀螺仪转向');
+  });
+  $('gyroSteerSens').addEventListener('input', (e) => {
+    cfg.gyroSteerSens = +e.target.value;
     saveCfg();
     syncSettingsUI();
   });
@@ -2368,7 +2472,7 @@ function bindSettings() {
     wheelAngle = 0;
     gear = 'N'; gearManualUntil = 0; syncGearUI(false);
     lookX = 0; lookY = 0; lookRet = null;
-    gyroLookX = gyroLookY = 0;
+    gyroLookX = gyroLookY = 0; gyroSteerVal = 0;
     syncGyroLook();
     activeKeys.clear();
     applyTheme();

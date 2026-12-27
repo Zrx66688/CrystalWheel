@@ -131,6 +131,7 @@ button{font-family:inherit}
 
 .stage{
   flex:1;min-height:0;
+  --pedal-w:clamp(56px,10.6vw,92px);
   display:grid;
   grid-template-columns:minmax(0,1fr) clamp(300px,40vw,440px) minmax(0,1fr);
   gap:clamp(8px,1.2vw,14px);
@@ -197,9 +198,29 @@ button{font-family:inherit}
 .w-mark{fill:var(--pink)}
 .w-hub{fill:var(--pink)}
 
+/* 陀螺仪转向模式：左侧刹车、右侧油门（滑块尺寸与原来完全一致） */
+.pedal-dock{
+  display:none;flex:1;min-height:0;width:100%;
+  flex-direction:column;align-items:center;justify-content:flex-end;
+  gap:clamp(4px,.8vh,8px);
+}
+.gyro-steer-tip{font-size:clamp(9px,1.5vh,11px);color:var(--pink);letter-spacing:.06em;white-space:nowrap}
+.dock-slot{
+  width:var(--pedal-w);height:clamp(144px,52vh,230px);
+  display:flex;align-items:flex-end;
+}
+.dock-slot .pedal{height:100%;max-height:none}
+body.gyro-steer .wheel-wrap{display:none}
+body.gyro-steer .pedal-dock{display:flex}
+body.gyro-steer .look{display:none}
+body.gyro-steer .pedals{grid-template-areas:"cc gear" ". thr";grid-template-rows:auto minmax(0,1fr)}
+body.gyro-steer .pedals .pedal{height:clamp(144px,52vh,230px);max-height:none}
+@media (max-height:400px){
+  .dock-slot,body.gyro-steer .pedals .pedal{height:clamp(108px,44vh,160px)}
+}
+
 /* ---------- 右下：视野触控板（横跨两列）+ 刹车 / 换挡 / 油门 ---------- */
 .pedals{
-  --pedal-w:clamp(56px,10.6vw,92px);
   display:grid;min-width:0;min-height:0;height:100%;
   grid-template-columns:repeat(2, var(--pedal-w));
   grid-template-areas:"look look" "cc gear" "brake thr";
@@ -1092,7 +1113,7 @@ button{font-family:inherit}
 /* ---------- 不同设备屏幕尺寸适配（横屏手机 / 平板 / 桌面） ---------- */
 @media (max-width:900px){
   .stage{grid-template-columns:minmax(0,1fr) clamp(260px,40vw,360px) minmax(0,1fr)}
-  .pedals{--pedal-w:clamp(52px,10vw,80px)}
+  .stage{--pedal-w:clamp(52px,10vw,80px)}
 }
 @media (max-width:780px){
   .stage{grid-template-columns:minmax(0,1fr) clamp(240px,42vw,320px) minmax(0,1fr);gap:6px;padding:2px 7px 6px}
@@ -1101,12 +1122,12 @@ button{font-family:inherit}
   .conn{min-width:0;padding:4px 8px;font-size:11px}
   .pill{padding:5px 9px;font-size:11px}
   .icon-btn{width:30px;height:30px}
-  .pedals{--pedal-w:clamp(48px,11vw,72px)}
+  .stage{--pedal-w:clamp(48px,11vw,72px)}
 }
 @media (max-width:560px){
   .stage{grid-template-columns:minmax(0,1fr) clamp(200px,46vw,250px) minmax(0,1fr);gap:5px;padding:2px 5px 5px}
   .dash{padding:3px 6px 5px}
-  .pedals{--pedal-w:clamp(42px,12vw,58px)}
+  .stage{--pedal-w:clamp(42px,12vw,58px)}
   .top-right{gap:5px}
 }
 @media (max-width:480px){
