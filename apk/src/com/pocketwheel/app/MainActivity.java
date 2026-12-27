@@ -19,6 +19,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -73,6 +74,9 @@ public class MainActivity extends Activity {
     private boolean onSetup = true;
     private boolean autoRetried = false;
     private boolean altTried = false;
+    private float nativeTouchX = 0f, nativeTouchY = 0f;
+    private long nativeScrollAt = 0L;
+    private int nativeScrollAcc = 0;
     private boolean destroyed = false;
     private AlertDialog errorDialog = null;
     private Runnable altTimeout = null;
@@ -124,6 +128,37 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
 
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // MIUI /  HyperOS 等定制 WebView 会把嵌套滚动交给父容器拦截，导致设置页内
+        // overflow-y:auto 区域无法滚动。关闭 WebView 的嵌套滚动参与，避免被系统吞手势。
+        if (Build.VERSION.SDK_INT >= 21) web.setNestedScrollingEnabled(false);
+        // 终极兜底：部分定制内核连 touchmove 都不派发给 DOM（网页端正常、APK 滑不动）。
+        // 这里只「观察」原生触摸，不拦截任何事件；若页面 JS 没收到 touchmove，
+        // 则由原生按竖向位移调用 window.__pwNativeScroll 补滚，JS 自行接管时自动关闭该通道。
+        web.setOnTouchListener((v, ev) -> {
+            try {
+                int a = ev.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    nativeTouchX = ev.getX(); nativeTouchY = ev.getY();
+                    nativeScrollAcc = 0; nativeScrollAt = 0;
+                } else if (a == MotionEvent.ACTION_MOVE && !onSetup) {
+                    float dx = ev.getX() - nativeTouchX;
+                    float dy = ev.getY() - nativeTouchY;
+                    nativeTouchX = ev.getX(); nativeTouchY = ev.getY();
+                    if (Math.abs(dy) >= 1 && Math.abs(dy) > Math.abs(dx)) {
+                        nativeScrollAcc += (int) -dy;
+                        long now = System.currentTimeMillis();
+                        if (nativeScrollAcc != 0 && now - nativeScrollAt >= 16) {
+                            final int delta = nativeScrollAcc;
+                            nativeScrollAcc = 0; nativeScrollAt = now;
+                            web.evaluateJavascript(
+                                    "window.__pwNativeScroll&&window.__pwNativeScroll(" + delta + ")", null);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return false;
+        });
         web.addJavascriptInterface(new Bridge(), "PW");
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {

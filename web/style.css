@@ -744,11 +744,11 @@ body.pedal-edit .pedal.pos-dragging{
 
 /* 设置：宽屏三列紧凑排布；中窄屏用常规 Flex 双列换行（避免多列 columns 在部分 WebView 上滚动失效） */
 .set-body{display:flex;align-items:flex-start;gap:10px;touch-action:pan-y}
-/* 原生 APK WebView（红米 Note 9 / MIUI 14 等定制内核）会吞掉嵌套容器的原生触摸滚动，
-   甚至不让 touchmove 到达页面 JS。APK 下改为 touch-action:none，由 JS 立即接管竖向滚动；
-   横向滑轨手势仍由 pointer 事件独立处理，不受影响。 */
+/* 原生 APK WebView（红米 Note 9 / MIUI 14 等定制内核）会吞掉嵌套容器的原生触摸滚动。
+   不在这里设 touch-action:none，否则一旦 JS 接管分支未命中就会连原生滚动一起失效；
+   统一保留 pan-y，由 setupSafeSliders() 的非 passive touchmove 在检测到原生滚动被吞时接管。 */
 body.pw-apk .set-body,
-body.pw-apk .set-body .slider-row{touch-action:none;overscroll-behavior:auto}
+body.pw-apk .set-body .slider-row,
 body.pw-apk .sheet-body,
 body.pw-apk .keys-body,
 body.pw-apk .tutorial{overscroll-behavior:auto}

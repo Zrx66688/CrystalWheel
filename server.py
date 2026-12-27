@@ -27,6 +27,7 @@ import re
 import secrets
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -430,10 +431,12 @@ def cleanup_stale_instances() -> int:
                             buf = ctypes.create_unicode_buffer(32768)
                             size = wintypes.DWORD(len(buf))
                             if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-                                if os.path.normcase(os.path.abspath(buf.value)) == target:
-                                    if k32.TerminateProcess(h, 0):
-                                        killed += 1
-                                        log("已清理残留旧实例 pid=%d" % pid)
+                                # 用户可能把新版下载到别的目录运行；只要不是本进程树，
+                                # 所有 CrystalWheel.exe 都视为残留实例，避免旧进程占着
+                                # UDP 47777 / HTTPS 端口导致手机自动发现失败。
+                                if k32.TerminateProcess(h, 0):
+                                    killed += 1
+                                    log("已清理残留旧实例 pid=%d path=%s" % (pid, buf.value))
                         finally:
                             k32.CloseHandle(h)
                 ok = k32.Process32NextW(snap, ctypes.byref(entry))
@@ -1998,6 +2001,8 @@ class Hub:
         self.https_port = 8443
         self.panel_port = 8080
         self.ws = None
+        self.clients: set = set()   # 允许同一配对码下多台设备同时连接，避免互踢导致反复重连连不上
+        self.discovery_ok = True
         self.connected = False
         self.last_seen = 0.0
         self.phone_addr = ""
@@ -2127,13 +2132,11 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
     except Exception:
         pass
 
-    old = hub.ws
+    # 旧实现会把上一台设备强制 close(4000)，手机端 1.2s 后自动重连又把新设备踢掉，
+    # 两台设备（或同一手机重复打开页面）会陷入互踢死循环，表现为「连不上 / 一直重连中」。
+    # 改为多客户端并存：所有设备共享状态并接收遥测，谁操作谁控制，互不踢线。
+    hub.clients.add(ws)
     hub.ws = ws
-    if old is not None and not old.closed:
-        try:
-            await old.close(code=4000, message=b"replaced")
-        except Exception:
-            pass
     hub.connected = True
     hub.last_seen = time.monotonic()
     hub.phone_addr = request.remote or ""
@@ -2199,8 +2202,10 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
             elif msg.type == WSMsgType.ERROR:
                 break
     finally:
+        hub.clients.discard(ws)
         if hub.ws is ws:
-            hub.ws = None
+            hub.ws = next(iter(hub.clients), None)
+        if not hub.clients:
             if hub.connected:
                 log("手机已断开，自动回中")
             hub.connected = False
@@ -2231,9 +2236,10 @@ async def telemetry_loop(hub: Hub) -> None:
     """每 100ms 读取一次欧卡2 遥测并推给手机端（没有手机连接时不读、不推）。"""
     while True:
         await asyncio.sleep(0.1)
-        ws = hub.ws
-        if ws is None or ws.closed:
+        targets = [c for c in list(getattr(hub, "clients", ()) or ()) if not c.closed]
+        if not targets:
             continue
+        ws = targets[0]  # 遥测只读取一次，随后向全部在线设备广播
         try:
             data = hub.telemetry.read()
         except Exception as exc:
@@ -2282,10 +2288,11 @@ async def telemetry_loop(hub: Hub) -> None:
                 pad.wiper_stage = 1
             data["wiperStage"] = max(0, min(4, int(pad.wiper_stage))) if w_on else 0
         hub.telemetry_now = data
-        try:
-            await ws.send_json({"type": "telemetry", "data": data})
-        except Exception:
-            pass
+        for c in targets:
+            try:
+                await c.send_json({"type": "telemetry", "data": data})
+            except Exception:
+                pass
 
 
 async def watchdog(hub: Hub) -> None:
@@ -2475,6 +2482,7 @@ async def diagnostics_network_handler(request: web.Request) -> web.StreamRespons
         "panel_port": getattr(hub, "panel_port", None),
         "cert_san": san,
         "cert_days": cert_days,
+        "discovery_ok": bool(getattr(hub, "discovery_ok", True)),
         "pad_mode": getattr(hub, "pad_mode", ""),
         "connected": bool(getattr(hub, "connected", False)),
         "phone_addr": getattr(hub, "phone_addr", ""),
@@ -2621,6 +2629,17 @@ def lan_ip_candidates(preferred: str = "") -> list[str]:
             pass
         finally:
             s.close()
+    # Windows 网卡枚举兜底（手机热点 / Hyper-V / WSL / 虚拟交换机等 socket 探测拿不到的地址）：
+    # 证书 SAN 少一个 IP，Android WebView 的 WSS 握手就会失败（页面能开但一直连不上）。
+    if os.name == "nt":
+        try:
+            text = subprocess.check_output(["ipconfig"], text=True, encoding="utf-8", errors="replace", timeout=3)
+            for m in re.finditer(r"(?im)^\s*(?:IPv4|IP)\s*地址[^\n]*?:\s*(\d{1,3}(?:\.\d{1,3}){3})", text):
+                add(m.group(1))
+            for m in re.finditer(r"(?im)^\s*IPv4 Address[^\n]*?:\s*(\d{1,3}(?:\.\d{1,3}){3})", text):
+                add(m.group(1))
+        except Exception:
+            pass
     # 按常见 Wi-Fi 网段优先排序：192.168.x > 10.x > 172.16~31 > 169.254
     def rank(ip: str) -> int:
         if ip.startswith("192.168."):
@@ -2664,6 +2683,12 @@ def ensure_cert(ip: str, extra_ips: tuple[str, ...] | list[str] = ()) -> tuple[P
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, APP_NAME + " Local"),
         ])
         san = [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+        try:
+            host = socket.gethostname()
+            if host and host.lower() != "localhost":
+                san.append(x509.DNSName(host))
+        except Exception:
+            pass
         for x in all_ips:
             if x and x != "127.0.0.1":
                 try:
@@ -2762,13 +2787,20 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
 
 async def start_discovery(hub: Hub):
     loop = asyncio.get_running_loop()
-    try:
-        transport, _ = await loop.create_datagram_endpoint(
-            lambda: _DiscoveryProtocol(hub), local_addr=("0.0.0.0", DISCOVERY_PORT), allow_broadcast=True)
-        return transport
-    except Exception as e:
-        log("局域网发现服务启动失败（不影响使用）: %r" % (e,))
-        return None
+    # 旧实例刚被结束时 UDP 端口可能尚未释放，重试数次再判定失败
+    for attempt in range(10):
+        try:
+            transport, _ = await loop.create_datagram_endpoint(
+                lambda: _DiscoveryProtocol(hub), local_addr=("0.0.0.0", DISCOVERY_PORT), allow_broadcast=True)
+            hub.discovery_ok = True
+            return transport
+        except OSError as e:
+            if attempt == 9:
+                hub.discovery_ok = False
+                log("局域网发现服务启动失败（手机自动搜索不可用，可手动输入电脑地址）: %r" % (e,))
+                return None
+            await asyncio.sleep(0.25)
+    return None
 
 
 async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:

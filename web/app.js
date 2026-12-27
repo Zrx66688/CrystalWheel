@@ -1009,10 +1009,12 @@ function setupSafeSliders() {
     row.addEventListener('lostpointercapture', end);
   });
   const body = document.querySelector('.set-body');
-  // 原生 APK WebView 检测：MIUI 14 等定制 WebView 嵌套滚动与浏览器不同，
-  // 需要更早、更确定地由 JS 接管竖向滚动（配合 style.css 的 body.pw-apk 规则）
-  const apkWebView = !!(window.__PW_APK__ || (window.PW && typeof window.PW.sensorInfo === 'function'));
-  if (apkWebView) document.body.classList.add('pw-apk');
+  // 统一检测 APK 环境：__PW_APK__ 由原生 onPageFinished 注入，可能晚于 boot()，
+  // 因此必须在每次 touchstart 动态读取，不能只在初始化时判断一次。
+  const isApkWebView = () => !!(window.__PW_APK__ ||
+    (document.body && document.body.classList.contains('pw-apk')) ||
+    (window.PW && typeof window.PW.sensorInfo === 'function'));
+  if (isApkWebView()) document.body.classList.add('pw-apk');
   if (body) {
     let t = null;
     const markScrolling = () => {
@@ -1021,44 +1023,45 @@ function setupSafeSliders() {
       t = setTimeout(() => body.classList.remove('scrolling'), 140);
     };
     body.addEventListener('scroll', markScrolling, { passive: true });
-    // 跨机型兜底：部分 Android WebView 下嵌套 overflow-y:auto 的原生触摸滚动会被吞掉
-    // （自用手机正常、别人手机划不动）。先让原生滚动优先，若手指竖划超过 18px 而
-    // scrollTop 纹丝不动，则透明接管 scrollTop 手动滚动，保证任何机型体验一致。
-    let tid = null, x0 = 0, y0 = 0, prevY = 0, startTop = 0, pendingAt = 0, manual = false, veto = false;
+    // 跨机型统一滚动接管：不再依赖 touch-action:none 禁用原生滚动（一旦 JS 分支没命中
+    // 就会彻底滑不动）。始终保留原生滚动优先；若手指竖划而 scrollTop 纹丝不动，
+    // 说明该 WebView 吞掉了嵌套滚动，则由非 passive 的 touchmove 立即接管 scrollTop。
+    let tid = null, x0 = 0, y0 = 0, prevY = 0, startTop = 0, pendingAt = 0;
+    let manual = false, veto = false, apkTouch = false;
+    // MIUI 等定制 WebView 若连 touchmove 都不派发给 DOM，由原生触摸观察通道补滚；
+    // 只要页面收到了 touchmove 就关闭该通道，绝不双滚。
+    window.__pwNeedNativeScroll = false;
+    window.__pwNativeScroll = (dy) => {
+      if (!window.__pwNeedNativeScroll || body.scrollHeight <= body.clientHeight + 2) return;
+      body.scrollTop += dy;
+      markScrolling();
+    };
     body.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) { tid = null; manual = false; veto = false; pendingAt = 0; return; }
+      if (e.touches.length !== 1) { tid = null; manual = false; veto = false; pendingAt = 0; window.__pwNeedNativeScroll = false; return; }
       const p = e.touches[0];
       tid = p.identifier; x0 = p.clientX; y0 = prevY = p.clientY;
       startTop = body.scrollTop; manual = false; veto = false; pendingAt = 0;
+      apkTouch = isApkWebView();
+      window.__pwNeedNativeScroll = true;
     }, { passive: true });
     body.addEventListener('touchmove', (e) => {
       if (tid === null || e.touches.length !== 1) return;
       const p = Array.from(e.touches).find((q) => q.identifier === tid);
       if (!p) return;
+      window.__pwNeedNativeScroll = false;   // touchmove 已到达页面，原生兜底通道让位
       const dx = p.clientX - x0, dy = p.clientY - y0;
       if (!manual) {
         if (veto) return;
         if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { veto = true; return; }  // 横向手势交给滑轨
         if (document.querySelector('.set-body .slider-row.slider-active')) { veto = true; return; }
-        if (!apkWebView && Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }  // 原生滚动正常，不双滚
-        if (apkWebView) {
-          // APK：touch-action:none 保证 touchmove 必达，竖划 6px 立即接管，不等 40ms、不依赖原生滚动
-          if (Math.abs(dy) < 6 || Math.abs(dy) <= Math.abs(dx)) return;
-          if (body.scrollHeight <= body.clientHeight + 2) { veto = true; return; }
-          manual = true;
-          body.scrollTop = startTop + (y0 - p.clientY);
-          prevY = p.clientY;
-          markScrolling();
-          e.preventDefault();
-          return;
-        }
-        if (Math.abs(dy) < 18 || Math.abs(dy) <= Math.abs(dx)) return;
-        // 只有存在可滚动内容时才接管；部分 WebView 的原生滚动会延迟十几毫秒启动，
-        // 先观察约 40ms，仍纹丝不动才判定被吞掉，并一次性补上累计位移，避免突然跳一下。
+        if (Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }  // 原生滚动正常，不双滚
         if (body.scrollHeight <= body.clientHeight + 2) { veto = true; return; }
+        const minDy = apkTouch ? 6 : 18;
+        if (Math.abs(dy) < minDy || Math.abs(dy) <= Math.abs(dx)) return;
+        // 给原生滚动一帧（APK）/ 40ms（浏览器）启动机会，仍不动即透明接管累计位移
         const now = performance.now();
         if (!pendingAt) { pendingAt = now; return; }
-        if (now - pendingAt < 40) return;
+        if (now - pendingAt < (apkTouch ? 16 : 40)) return;
         if (Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }
         manual = true;
         body.scrollTop = startTop + (y0 - p.clientY);
@@ -1072,7 +1075,7 @@ function setupSafeSliders() {
       prevY = p.clientY;
       markScrolling();
     }, { passive: false });
-    const endTouch = () => { tid = null; manual = false; veto = false; };
+    const endTouch = () => { tid = null; manual = false; veto = false; pendingAt = 0; window.__pwNeedNativeScroll = false; };
     body.addEventListener('touchend', endTouch, { passive: true });
     body.addEventListener('touchcancel', endTouch, { passive: true });
   }
@@ -2463,7 +2466,7 @@ async function syncGameKeysClicked() {
 }
 
 /* ================= WebSocket ================= */
-let ws = null, wsOpen = false;
+let ws = null, wsOpen = false, wsHandshakeFails = 0;
 function setConn(cls, text) {
   $('connBadge').className = 'conn ' + cls;
   $('connText').textContent = text;
@@ -2479,6 +2482,7 @@ function connect() {
     return;
   }
   ws = w;
+  let hadHello = false;
   w.onopen = () => {
     if (ws !== w) return;
     wsOpen = true;
@@ -2494,7 +2498,16 @@ function connect() {
       (e && e.reason ? ' reason=' + String(e.reason).slice(0, 80) : '');
     diagLastDisconnectAt = Date.now();
     wsOpen = false;
-    setConn('off', '重连中…');
+    // WSS 握手失败（证书 SAN 不含当前 IP / 防火墙拦截 / 配对码错误）不会触发
+    // WebView 的 onReceivedError，页面会一直显示「重连中…」而看不出原因。
+    if (hadHello) wsHandshakeFails = 0;
+    else wsHandshakeFails++;
+    if (wsHandshakeFails >= 3) {
+      setConn('err', '连不上电脑，请检查同一 Wi-Fi / 防火墙');
+      toast('连不上电脑：请确认同一 Wi-Fi、电脑端防火墙已放行，或在设置→连接诊断查看');
+    } else {
+      setConn('off', '重连中…');
+    }
     tele = { state: 'off' };
     renderTelemetry();
     setTimeout(connect, 1200);
@@ -2504,6 +2517,8 @@ function connect() {
     try {
       const m = JSON.parse(e.data);
       if (m && m.type === 'hello') {
+        hadHello = true;
+        wsHandshakeFails = 0;
         serverMode = m.mode === 'keyboard' ? 'keyboard' : 'pad';
         updateLookLock();
         setConn('on', '已连接');
@@ -2998,6 +3013,7 @@ async function connDiagRefresh() {
       '主地址：' + (d.ip || '?') + ':' + d.https_port,
       '备选地址：' + ((d.lan_ips || []).join('、') || '无'),
       '证书 SAN：' + ((d.cert_san || []).join('、') || '未知') + '（剩余 ' + (d.cert_days || '?') + ' 天）',
+      'UDP 自动发现：' + (d.discovery_ok === false ? '失败（需手动输入电脑地址）' : '正常'),
       '手柄模式：' + (d.pad_mode || '?') + ' · ViGEmBus：' + (d.vigem_bus || '?'),
       '手机连接：' + (d.connected ? '已连接' : '未连接') + (d.phone_addr ? '（' + d.phone_addr + '）' : ''),
       '',
