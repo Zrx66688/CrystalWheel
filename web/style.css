@@ -226,8 +226,28 @@ body.gyro-steer .steer-col{align-items:stretch}
 body.gyro-steer .wheel-keys{margin-left:var(--edge-pad)}
 body.gyro-steer .wheel-wrap{display:none}
 body.gyro-steer .pedal-dock{display:flex}
-body.gyro-steer .look{display:none}
-body.gyro-steer .pedals{grid-template-areas:"cc gear" ". turnr" ". thr";grid-template-rows:auto auto auto}
+/* 陀螺仪转向模式：右上 2×2 严格对齐（视野在档位左边、定速巡航在视野下面） */
+body.gyro-steer .pedals{grid-template-areas:"look gear" "cc turnr" ". thr";grid-template-rows:auto auto auto}
+body.gyro-steer .look{
+  display:flex;align-self:end;height:clamp(84px,24vh,128px);min-height:0;
+  padding:clamp(4px,.7vh,7px) clamp(5px,.75vw,8px) clamp(5px,.9vh,8px);
+}
+body.gyro-steer .gear{height:clamp(84px,24vh,128px)}
+body.gyro-steer .look-head{flex:none}
+body.gyro-steer .look-name{font-size:clamp(9px,1.5vh,11px);letter-spacing:.06em}
+body.gyro-steer #lookCalBtn{display:none}
+body.gyro-steer .look-area{margin-top:clamp(2px,.4vh,4px)}
+body.gyro-steer .look-cross{width:62%;height:62%;opacity:.8}
+body.gyro-steer .look-knob{width:18px;height:18px;margin:-9px 0 0 -9px}
+body.gyro-steer .cc{
+  align-self:stretch;height:auto;min-height:0;
+  padding:clamp(3px,.5vh,5px) clamp(4px,.6vw,6px);gap:2px;
+}
+body.gyro-steer .cc-title{font-size:clamp(8px,1.25vh,9.5px)}
+body.gyro-steer .cc-btns{gap:clamp(3px,.5vw,5px)}
+body.gyro-steer .cc-btn{padding:0 1px;gap:0}
+body.gyro-steer .cc-ico{font-size:clamp(14px,2.8vh,19px)}
+body.gyro-steer .cc-k{display:none}
 body.gyro-steer .pedals .pedal.throttle{transform:translateX(calc(-1 * var(--thr-x,0px)))}
 body.gyro-steer .pedals .pedal{height:clamp(144px,52vh,230px);max-height:none}
 /* 陀螺仪模式转向灯：左转灯紧贴刹车上方、右转灯紧贴油门上方，左右各一个 */
@@ -259,6 +279,7 @@ body.pedal-edit .pedal.pos-dragging{
 }
 @media (max-height:400px){
   .dock-slot,body.gyro-steer .pedals .pedal{height:clamp(108px,44vh,160px)}
+  body.gyro-steer .look,body.gyro-steer .gear{height:clamp(56px,19vh,96px)}
   .turn-btn.gyro-turn{height:clamp(30px,7.5vh,36px);border-radius:9px}
   .turn-btn.gyro-turn .turn-txt{font-size:8px}
 }
