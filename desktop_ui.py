@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -23,18 +24,18 @@ except ImportError:  # pragma: no cover
     update_check = None
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
-                               QSystemTrayIcon, QVBoxLayout, QWidget)
+from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QKeySequence, QLinearGradient, QPainter,
+                           QPainterPath, QPen, QPixmap, QShortcut)
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea,
+                               QSizePolicy, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 APP_TITLE = "Crystal Wheel 掌舵 · 电脑端"
 
 TUTORIAL_HTML = """
 <div style="line-height:170%">
 <b style="color:#ffa1d6;font-size:14px">快速上手</b><br>
-1. 先在电脑上启动 <b>Crystal Wheel</b>，再打开<b>欧卡2</b>（虚拟 Xbox 360 手柄需在游戏启动前就位）。<br>
+1. 先在电脑上启动 <b>Crystal Wheel</b>，再打开<b>欧卡2</b>（虚拟 Xbox 360 手柄需在游戏启动前就位）。也可直接点右下角「<b>▶ 启动欧卡2</b>」或按 <b>Alt+E</b>，程序会自动识别欧卡2 安装目录、装好仪表遥测插件并启动游戏；识别不到时会弹窗让你手动选择 eurotrucks2.exe 并记住路径。<br>
 2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 打开会自动搜到本电脑，输入配对码即可（只需配对一次，以后自动连接、全屏横屏驾驶）；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」）。<br>
 3. 手柄会自动切换为 Crystal Wheel 虚拟手柄，直接进游戏即可，退出本程序自动还原存档。<br>
 4. 若某项功能没反应：在欧卡2「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。<br><br>
@@ -64,7 +65,7 @@ TUTORIAL_HTML = """
 · 可变转向比：30 km/h 以下保持 1.00×（严格 1:1 线性），随车速平滑升到设定上限（默认 1.60×），高速同样转角输出更小、更稳；仪表旁显示当前倍率。<br>
 · 踏板曲线：1.00 为线性。<br>
 · 视野灵敏度 / 陀螺仪视野：触控板灵敏度越大拖一点转得越多；开启陀螺仪后倾斜手机即可转视野，灵敏度越大同样倾角转得越多，方向相反可勾选水平 / 垂直反转。<br>
-· 转向方式（陀螺仪感应转向）：在「转向」分组下拉选择，与「陀螺仪控制视野」互斥；手机往右转方向盘就往右打、往左转就往左打，转向取自与屏幕方向无关的世界水平转角（手机倒置翻转也不反号），经低通滤波与角度域迟滞死区处理，静止不抖、转向跟手；开启时锁定屏幕横屏方向，若系统仍翻转则自动回正校准；独立灵敏度（0.05~3.0）可调，点校准立即回正（需安装新版 APK 启用世界水平转角与原生锁屏）；左转灯 / 右转灯位于刹车 / 油门上方；刹车距左边缘 / 油门距右边缘可分别调节水平位置，也可点「调整踏板位置」回到主界面拖动高亮踏板微调（正常驾驶不显示调节按钮）。<br>
+· 转向方式（陀螺仪感应转向）：在「转向」分组下拉选择，与「陀螺仪控制视野」互斥；手机往右转方向盘就往右打、往左转就往左打，转向取自与屏幕方向无关的世界水平转角（手机倒置翻转也不反号），经低通滤波与连续软死区处理，静止不抖、回正再转向可细腻微调；开启时锁定屏幕横屏方向，若系统仍翻转则自动回正校准；独立灵敏度（0.05~3.0）可调，点校准立即回正（需安装新版 APK 启用世界水平转角与原生锁屏）；左转灯 / 右转灯位于刹车 / 油门上方；刹车距左边缘 / 油门距右边缘可分别调节水平位置，也可点「调整踏板位置」回到主界面拖动高亮踏板微调（正常驾驶不显示调节按钮）。<br>
 · 松手回正速度：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。<br>
 · 方向反转：进游戏发现左右或上下相反时勾选。<br><br>
 
@@ -108,6 +109,9 @@ QPushButton#quitBtn:hover{border-color:#ff6f7d;color:#ff9aa6;background:rgba(255
 QPushButton#copyIconBtn{background:#181016;border:1px solid #452a39;border-radius:9px;padding:0}
 QPushButton#copyIconBtn:hover{background:#2a1822;border-color:#ffa1d6}
 QPushButton#copyIconBtn:pressed{background:#1a1016}
+QPushButton#launchBtn{background:rgba(255,161,214,.14);border:1px solid rgba(255,161,214,.55);color:#ffd3e8;font-weight:700}
+QPushButton#launchBtn:hover{background:rgba(255,161,214,.24);border-color:#ffa1d6;color:#fff}
+QPushButton#launchBtn:pressed{background:rgba(255,161,214,.10)}
 QLabel#pill{background:#120b0f;border:1px solid #3a2232;border-radius:9px;padding:7px 10px;color:#ae97a2;font-size:12px;font-weight:600}
 QLabel#pill[on="true"]{background:rgba(255,161,214,.16);border:1px solid rgba(255,161,214,.65);color:#ffa1d6}
 QLabel#val{font-family:Consolas,"Cascadia Mono","Microsoft YaHei UI",monospace;font-size:13px;font-weight:700;color:#f5e8ef}
@@ -258,6 +262,93 @@ def _card() -> tuple[QFrame, QVBoxLayout]:
     lay.setContentsMargins(20, 18, 20, 18)
     lay.setSpacing(10)
     return f, lay
+
+
+def find_ets2_exe(srv=None, saved_exe: str = "") -> Path | None:
+    """自动识别欧卡2 主程序：用户指定 → Steam 库/运行中进程/环境变量 → 常见安装目录与卸载表。"""
+    cands: list[Path] = []
+
+    def add(p) -> None:
+        try:
+            q = Path(p)
+            if q.is_file() and str(q).lower() not in {str(x).lower() for x in cands}:
+                cands.append(q)
+        except Exception:
+            pass
+
+    if saved_exe:
+        add(saved_exe)
+
+    roots: list[Path] = []
+    if srv is not None:
+        try:
+            roots += list(getattr(srv, "_ets2_game_dirs")() or [])
+        except Exception:
+            pass
+    # Steam 常见安装位置兜底（未走 Steam 注册表或库在其它盘时）
+    for drive in ("C", "D", "E", "F"):
+        for sub in ("Program Files (x86)\\Steam", "Program Files\\Steam", "Steam", "SteamLibrary"):
+            roots.append(Path(f"{drive}:\\") / sub / "steamapps" / "common" / "Euro Truck Simulator 2")
+        roots.append(Path(f"{drive}:\\Games\\Euro Truck Simulator 2"))
+    # 非 Steam 安装的卸载表 InstallLocation
+    try:
+        import winreg
+        for hive, key in (
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ):
+            with winreg.OpenKey(hive, key) as k:
+                for i in range(winreg.QueryInfoKey(k)[0]):
+                    try:
+                        sub = winreg.EnumKey(k, i)
+                        if "euro truck" not in sub.lower():
+                            continue
+                        with winreg.OpenKey(k, sub) as sk:
+                            loc, _ = winreg.QueryValueEx(sk, "InstallLocation")
+                        if loc:
+                            roots.append(Path(loc))
+                    except OSError:
+                        continue
+    except Exception:
+        pass
+
+    for root in roots:
+        r = str(root).lower()
+        if "american truck" in r or "amtrucks" in r:
+            continue  # 只要欧卡2，不误启动美卡
+        for rel in ("bin/win_x64/eurotrucks2.exe", "bin/win_x86/eurotrucks2.exe", "eurotrucks2.exe"):
+            add(root / rel)
+    return cands[0] if cands else None
+
+
+def deploy_telemetry_to_exe(srv, exe: Path) -> None:
+    """启动前把 scs-telemetry.dll 放进该欧卡2 目录，避免新启动的游戏还要再重启一次。"""
+    try:
+        srv.deploy_telemetry_plugin()
+        src = getattr(srv, "_bundled_telemetry_dll", lambda: None)()
+        src = Path(src) if src else None
+        dll = getattr(srv, "TELEMETRY_DLL", "scs-telemetry.dll")
+        win64 = None
+        if exe.parent.name.lower() == "win_x64":
+            win64 = exe.parent
+        elif (exe.parent.parent / "bin" / "win_x64").is_dir():
+            win64 = exe.parent.parent / "bin" / "win_x64"
+        elif (exe.parent.parent.parent / "bin" / "win_x64").is_dir():
+            win64 = exe.parent.parent.parent / "bin" / "win_x64"
+        if win64 is None or src is None or not src.is_file():
+            return
+        dst = win64 / "plugins" / dll
+        if dst.is_file() and dst.read_bytes() == src.read_bytes():
+            return
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(src.read_bytes())
+        srv.log("遥测插件已部署到启动目录: %s" % dst)
+    except Exception as exc:
+        try:
+            srv.log("启动前部署遥测插件失败: %r" % (exc,))
+        except Exception:
+            pass
 
 
 class MainWindow(QMainWindow):
@@ -523,9 +614,43 @@ class MainWindow(QMainWindow):
         btn_tut.clicked.connect(self._show_tutorial)
         row.addWidget(btn_tut)
         row.addStretch(1)
+        self.btn_launch = QPushButton("▶ 启动欧卡2")
+        self.btn_launch.setObjectName("launchBtn")
+        self.btn_launch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_launch.setToolTip("自动识别欧卡2 安装目录并启动游戏（Alt+E）；识别不到时可手动选择 eurotrucks2.exe")
+        self.btn_launch.clicked.connect(self._launch_ets2)
+        row.addWidget(self.btn_launch)
         lay.addLayout(row)
         lay.addStretch(1)
+        QShortcut(QKeySequence("Alt+E"), self, activated=self._launch_ets2)
         return card
+
+    # ---------------- 一键启动欧卡2 ----------------
+    def _launch_ets2(self) -> None:
+        try:
+            if getattr(self.srv, "_ets2_running", lambda: False)():
+                QMessageBox.information(self, "启动欧卡2", "欧卡2 已在运行，无需重复启动。")
+                return
+            exe = find_ets2_exe(self.srv, self._ui_settings.get("ets2_exe", ""))
+            if exe is None:
+                chosen, _ = QFileDialog.getOpenFileName(
+                    self, "选择欧卡2 程序（eurotrucks2.exe）", "",
+                    "欧卡2 程序 (eurotrucks2.exe);;所有程序 (*.exe)")
+                if not chosen:
+                    return
+                exe = Path(chosen)
+                if exe.name.lower() != "eurotrucks2.exe":
+                    QMessageBox.warning(self, "启动欧卡2", "请选择欧卡2 主程序 eurotrucks2.exe。")
+                    return
+                self._ui_settings["ets2_exe"] = str(exe)
+                self._save_ui_settings()
+            deploy_telemetry_to_exe(self.srv, exe)
+            subprocess.Popen([str(exe)], cwd=str(exe.parent), close_fds=True)
+            self.srv.log("已启动欧卡2: " + str(exe))
+            QMessageBox.information(self, "启动欧卡2", "已自动识别并启动欧卡2：\n" + str(exe))
+        except Exception as exc:
+            self.srv.log("启动欧卡2失败: %r" % (exc,))
+            QMessageBox.warning(self, "启动欧卡2", "启动失败：%r" % (exc,))
 
     def _show_tutorial(self) -> None:
         dlg = QDialog(self)
@@ -626,8 +751,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _local_tag() -> str:
         if update_check is not None:
-            return str(update_check.baseline().get("tag") or "v1.9")
-        return "v1.9"
+            return str(update_check.baseline().get("tag") or "v2.0")
+        return "v2.0"
 
     def _startup_check_async(self) -> None:
         if update_check is None or self._quitting:
