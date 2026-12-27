@@ -769,8 +769,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _local_tag() -> str:
         if update_check is not None:
-            return str(update_check.baseline().get("tag") or "v2.0")
-        return "v2.0"
+            return str(update_check.baseline().get("tag") or "v2.0.1")
+        return "v2.0.1"
 
     def _startup_check_async(self) -> None:
         if update_check is None or self._quitting:
@@ -1166,12 +1166,25 @@ def run(args, srv) -> int:
 
     srv.UI_MODE = True
     try:
-        hub = srv.Hub()
-    except SystemExit:
-        # ViGEmBus 驱动未安装等致命初始化错误：必须弹窗告知，不能无声闪退
-        QMessageBox.critical(None, APP_TITLE,
-                             srv.FATAL_MSG or ("初始化失败，请查看日志：\n" + str(srv.LOG_FILE)))
-        return 1
+        srv.cleanup_stale_instances()
+    except Exception:
+        pass
+    while True:
+        try:
+            hub = srv.Hub()
+            break
+        except SystemExit:
+            # ViGEmBus 驱动瞬断等初始化错误：弹窗提供「重试启动」，无需反复双击或重启电脑
+            msg = (srv.FATAL_MSG or ("初始化失败，请查看日志：\n" + str(srv.LOG_FILE)))
+            msg += "\n\n点击「重试启动」会重新检测并恢复 ViGEmBus 驱动，通常无需重启电脑。"
+            box = QMessageBox(QMessageBox.Icon.Critical, APP_TITLE, msg,
+                              QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Cancel, None)
+            box.button(QMessageBox.StandardButton.Retry).setText("重试启动")
+            box.button(QMessageBox.StandardButton.Cancel).setText("退出")
+            if box.exec() == QMessageBox.StandardButton.Retry:
+                srv.FATAL_MSG = ""
+                continue
+            return 1
     if os.environ.get("PW_UI_DEMO"):
         # 仅用于离线截图自检
         hub.ip = "192.168.31.94"

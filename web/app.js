@@ -474,7 +474,7 @@ function arcAt(cx, cy, r, a0, a1) {
 
 /* ================= 虚拟方向盘 ================= */
 const WC = { cx: 120, cy: 120, r: 110, span: 135 };
-const wheelUi = { rot: NaN, arcKey: '' };
+const wheelUi = { rot: NaN, arcKey: '', gyroArcKey: '' };
 function buildWheel() {
   const track = $('wTrack');
   if (track) track.setAttribute('d', arcAt(WC.cx, WC.cy, WC.r, -WC.span, WC.span));
@@ -566,7 +566,7 @@ function setupWheel() {
     wheelTouching = false;
     el.classList.remove('active');
     // 松手：autoCenter 由主循环平滑回正；关闭时保持当前方向
-    quickSteer();
+    quickSteer(true);
   };
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
@@ -773,8 +773,7 @@ function onGyroScreenChange() {
   try { if (window.PW && typeof window.PW.calibrate === 'function') window.PW.calibrate(); } catch (_) {}
   updateLookKnob(true);
   updateGyroSteerUI();
-  quickSteer();
-  send(true);
+  quickSteer(true);
   toast('屏幕方向已变化，已自动回正校准');
 }
 // 陀螺仪转向时锁定系统屏幕方向，从源头杜绝横屏 0°/180° 自动翻转（需新版 APK 支持）
@@ -798,9 +797,13 @@ function updateGyroSteerUI() {
     const half = (cfg.lock || 1080) / 2;
     const arcDeg = clamp(gyroSteerVal, -1, 1) * WC.span;
     const show = Math.abs(arcDeg) >= 0.8;
-    arc.setAttribute('d', show ? arcAt(WC.cx, WC.cy, WC.r, 0, arcDeg) : 'M 0 0');
-    arc.setAttribute('stroke', arcDeg >= 0 ? 'var(--pink)' : 'var(--violet)');
-    arc.setAttribute('opacity', show ? 1 : 0);
+    const key = show ? arcDeg.toFixed(1) : 'off';
+    if (key !== wheelUi.gyroArcKey) {
+      wheelUi.gyroArcKey = key;
+      arc.setAttribute('d', show ? arcAt(WC.cx, WC.cy, WC.r, 0, arcDeg) : 'M 0 0');
+      arc.setAttribute('stroke', arcDeg >= 0 ? 'var(--pink)' : 'var(--violet)');
+      arc.setAttribute('opacity', show ? 1 : 0);
+    }
   }
 }
 // 陀螺仪转向布局：刹车滑块移到屏幕左侧，油门留在右侧，滑块大小不变
@@ -818,9 +821,11 @@ function syncGyroSteerLayout() {
   if (on) {
     wheelAngle = 0;
     wheelUi.arcKey = '';
+    wheelUi.gyroArcKey = '';
   } else {
     gyroSteerVal = 0;
     wheelUi.arcKey = '';
+    wheelUi.gyroArcKey = '';
   }
   updateWheelVisual(true);
   updateGyroSteerUI();
@@ -1025,7 +1030,7 @@ function calibrateGyro() {
   } catch (_) {}
   updateLookKnob(true);
   updateGyroSteerUI();
-  quickSteer();
+  quickSteer(true);
   toast(cfg.gyroSteer ? '方向盘已回正校准' : '视野已回正校准');
 }
 function syncGyroLook() {
@@ -2400,7 +2405,7 @@ function refreshPedals() {
 function send(force) {
   if (!wsOpen) return;
   const now = performance.now();
-  if (!force && now - lastSendAt < 8) return;  // 最高约 125Hz，避免无意义堆包
+  if (!force && now - lastSendAt < 10) return;  // 最高约 100Hz，避免高刷触摸/陀螺仪堆包造成卡顿
   lastSendAt = now;
   const fx = cfg.lookFlipX ? -1 : 1;
   const fy = cfg.lookFlipY ? -1 : 1;
@@ -2416,15 +2421,17 @@ function send(force) {
   } catch (_) {}
 }
 // 方向盘/按键等即时输入：立刻跟随并推送（虚拟手柄走绝对值转向，手指到哪游戏内就到哪，不再二次平滑）
-function quickSteer() {
+// 连续输入走 10ms 节流（100Hz，远高于 60Hz 屏幕刷新，手感无差别），避免 120/240Hz 触摸或
+// 高频陀螺仪回调把 WebSocket 队列塞满；松手、校准、翻转等离散事件传 force=true 立即下发。
+function quickSteer(force) {
   steerTarget = computeSteer();
   steerDisp = steerTarget;
   updateWheelVisual(false);
-  send(true);
+  send(!!force);
 }
 
 /* ================= 渲染 ================= */
-const ui = { bPct: NaN, bCm: '', tPct: NaN, tCm: '' };
+const ui = { bPct: NaN, bCm: '', tPct: NaN, tCm: '', bH: 0, tH: 0 };
 function renderPedal(el, pctEl, cmEl, raw, out, prefix) {
   el.style.setProperty('--v', out.toFixed(3));
   const p = Math.round(out * 100);
@@ -2432,7 +2439,10 @@ function renderPedal(el, pctEl, cmEl, raw, out, prefix) {
     ui[prefix + 'Pct'] = p;
     pctEl.innerHTML = p + '<small>%</small>';
   }
-  const cm = raw * el.clientHeight / 37.795;
+  // 缓存踏板高度：每帧读 clientHeight 会与上面的 style 写入形成强制重排，低端手机掉帧
+  const hKey = prefix + 'H';
+  if (!ui[hKey]) ui[hKey] = el.clientHeight || 200;
+  const cm = raw * ui[hKey] / 37.795;
   const txt = cm >= 0.15 ? '滑了 ' + cm.toFixed(1) + ' cm' : '松开';
   if (ui[prefix + 'Cm'] !== txt) {
     ui[prefix + 'Cm'] = txt;
@@ -2659,7 +2669,7 @@ async function checkUpdates() {
     if (detail) detail.textContent = d.detail || '';
     if (apk) apk.textContent = d.apk_hint || '';
     if (ver) {
-      ver.textContent = '当前版本 ' + (d.local_tag || 'v2.0');
+      ver.textContent = '当前版本 ' + (d.local_tag || 'v2.0.1');
       ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';
     }
   } catch (e) {
@@ -2947,6 +2957,7 @@ function boot() {
 
 let resizeTimer = null;
 window.addEventListener('resize', () => {
+  ui.bH = ui.tH = 0;
   syncPedalOffsets();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(applyResponsiveActions, 60);

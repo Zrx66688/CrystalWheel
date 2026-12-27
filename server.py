@@ -28,6 +28,7 @@ import secrets
 import socket
 import ssl
 import sys
+import threading
 import time
 import webbrowser
 from ctypes import wintypes
@@ -174,24 +175,258 @@ def fatal(msg: str) -> None:
     raise SystemExit(1)
 
 
-try:
-    import vgamepad as vg
-except Exception as exc:  # pragma: no cover
-    fatal("无法加载虚拟手柄库 vgamepad：%r\n"
-          "若使用 exe 请重新完整解压 CrystalWheel.exe（已内置该库）；"
-          "若从源码运行请执行 pip install -r requirements.txt" % (exc,))
-
+# vgamepad 在 import 阶段就会创建全局 VBUS 并连接 ViGEmBus 驱动；
+# 若此刻驱动尚未就绪（开机/休眠唤醒/驱动瞬断），import 本身就会抛错。
+# 因此延迟导入 + 自愈重试，不在模块加载时直接 fatal 退出。
+vg = None
 BTN_NAMES = ["a", "b", "x", "y", "lb", "rb", "ls", "rs", "up", "down", "left", "right", "start", "back"]
-X = vg.XUSB_BUTTON
-BTN_MAP = {
-    "a": X.XUSB_GAMEPAD_A, "b": X.XUSB_GAMEPAD_B,
-    "x": X.XUSB_GAMEPAD_X, "y": X.XUSB_GAMEPAD_Y,
-    "lb": X.XUSB_GAMEPAD_LEFT_SHOULDER, "rb": X.XUSB_GAMEPAD_RIGHT_SHOULDER,
-    "ls": X.XUSB_GAMEPAD_LEFT_THUMB, "rs": X.XUSB_GAMEPAD_RIGHT_THUMB,
-    "up": X.XUSB_GAMEPAD_DPAD_UP, "down": X.XUSB_GAMEPAD_DPAD_DOWN,
-    "left": X.XUSB_GAMEPAD_DPAD_LEFT, "right": X.XUSB_GAMEPAD_DPAD_RIGHT,
-    "start": X.XUSB_GAMEPAD_START, "back": X.XUSB_GAMEPAD_BACK,
+# XUSB_BUTTON 位掩码（XInput 标准值，提前写死以免模块加载时依赖 vgamepad 初始化）
+BTN_MAP: dict[str, int] = {
+    "a": 4096, "b": 8192, "x": 16384, "y": 32768,
+    "lb": 256, "rb": 512, "ls": 64, "rs": 128,
+    "up": 1, "down": 2, "left": 4, "right": 8,
+    "start": 16, "back": 32,
 }
+
+
+def _populate_btn_map(mod) -> None:
+    global BTN_MAP
+    X = mod.XUSB_BUTTON
+    BTN_MAP = {
+        "a": X.XUSB_GAMEPAD_A, "b": X.XUSB_GAMEPAD_B,
+        "x": X.XUSB_GAMEPAD_X, "y": X.XUSB_GAMEPAD_Y,
+        "lb": X.XUSB_GAMEPAD_LEFT_SHOULDER, "rb": X.XUSB_GAMEPAD_RIGHT_SHOULDER,
+        "ls": X.XUSB_GAMEPAD_LEFT_THUMB, "rs": X.XUSB_GAMEPAD_RIGHT_THUMB,
+        "up": X.XUSB_GAMEPAD_DPAD_UP, "down": X.XUSB_GAMEPAD_DPAD_DOWN,
+        "left": X.XUSB_GAMEPAD_DPAD_LEFT, "right": X.XUSB_GAMEPAD_DPAD_RIGHT,
+        "start": X.XUSB_GAMEPAD_START, "back": X.XUSB_GAMEPAD_BACK,
+    }
+
+
+def _load_vgamepad(force: bool = False):
+    """加载 vgamepad；force=True 时清掉模块缓存重新加载（修复 import 阶段失败的 VBUS）。"""
+    global vg
+    if force:
+        for name in list(sys.modules):
+            if name == "vgamepad" or name.startswith("vgamepad."):
+                sys.modules.pop(name, None)
+        vg = None
+    if vg is None:
+        import vgamepad as _vg
+        _populate_btn_map(_vg)
+        vg = _vg
+    return vg
+
+
+# ---------------- ViGEmBus 驱动自愈 ----------------
+_SC_MANAGER_CONNECT = 0x0001
+_SERVICE_QUERY_STATUS = 0x0080
+_SERVICE_START = 0x0010
+_SERVICE_STOP = 0x0020
+_SERVICE_RUNNING = 4
+_SERVICE_STOPPED = 1
+_SERVICE_START_PENDING = 2
+_SERVICE_STOP_PENDING = 3
+
+
+class _SERVICE_STATUS(ctypes.Structure):
+    _fields_ = [("dwServiceType", wintypes.DWORD),
+                ("dwCurrentState", wintypes.DWORD),
+                ("dwControlsAccepted", wintypes.DWORD),
+                ("dwWin32ExitCode", wintypes.DWORD),
+                ("dwServiceSpecificExitCode", wintypes.DWORD),
+                ("dwCheckPoint", wintypes.DWORD),
+                ("dwWaitHint", wintypes.DWORD)]
+
+
+def _vigem_service_query() -> tuple[str, int, bool]:
+    """返回 (状态, Win32 错误码, 是否可控制服务)；只读查询无需管理员权限。"""
+    try:
+        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+        adv.OpenSCManagerW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+        adv.OpenSCManagerW.restype = wintypes.HANDLE
+        adv.OpenServiceW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD]
+        adv.OpenServiceW.restype = wintypes.HANDLE
+        adv.QueryServiceStatus.argtypes = [wintypes.HANDLE, ctypes.POINTER(_SERVICE_STATUS)]
+        adv.QueryServiceStatus.restype = wintypes.BOOL
+        adv.CloseServiceHandle.argtypes = [wintypes.HANDLE]
+        mgr = adv.OpenSCManagerW(None, None, _SC_MANAGER_CONNECT)
+        if not mgr:
+            return ("UNKNOWN", ctypes.get_last_error(), False)
+        try:
+            access = _SERVICE_QUERY_STATUS | _SERVICE_START | _SERVICE_STOP
+            svc = adv.OpenServiceW(mgr, "ViGEmBus", access)
+            can_ctl = bool(svc)
+            if not svc:
+                can_ctl = False
+                svc = adv.OpenServiceW(mgr, "ViGEmBus", _SERVICE_QUERY_STATUS)
+            if not svc:
+                return ("NOT_INSTALLED", ctypes.get_last_error(), False)
+            try:
+                st = _SERVICE_STATUS()
+                if adv.QueryServiceStatus(svc, ctypes.byref(st)):
+                    name = {_SERVICE_RUNNING: "RUNNING", _SERVICE_STOPPED: "STOPPED",
+                            _SERVICE_START_PENDING: "START_PENDING",
+                            _SERVICE_STOP_PENDING: "STOP_PENDING"}.get(st.dwCurrentState, "OTHER")
+                    return (name, 0, can_ctl)
+                return ("UNKNOWN", ctypes.get_last_error(), False)
+            finally:
+                adv.CloseServiceHandle(svc)
+        finally:
+            adv.CloseServiceHandle(mgr)
+    except Exception as exc:
+        log("查询 ViGEmBus 服务状态失败: %r" % (exc,))
+        return ("UNKNOWN", 0, False)
+
+
+def _vigem_service_action(start: bool) -> bool:
+    """启动或重启 ViGEmBus 驱动服务；无管理员权限时返回 False。"""
+    try:
+        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+        adv.OpenSCManagerW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+        adv.OpenSCManagerW.restype = wintypes.HANDLE
+        adv.OpenServiceW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD]
+        adv.OpenServiceW.restype = wintypes.HANDLE
+        adv.StartServiceW.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p]
+        adv.StartServiceW.restype = wintypes.BOOL
+        adv.ControlService.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(_SERVICE_STATUS)]
+        adv.ControlService.restype = wintypes.BOOL
+        adv.CloseServiceHandle.argtypes = [wintypes.HANDLE]
+        mgr = adv.OpenSCManagerW(None, None, _SC_MANAGER_CONNECT)
+        if not mgr:
+            return False
+        try:
+            svc = adv.OpenServiceW(mgr, "ViGEmBus", _SERVICE_START | _SERVICE_STOP | _SERVICE_QUERY_STATUS)
+            if not svc:
+                return False
+            try:
+                if start:
+                    return bool(adv.StartServiceW(svc, 0, None))
+                st = _SERVICE_STATUS()
+                adv.ControlService(svc, 1, ctypes.byref(st))  # SERVICE_CONTROL_STOP
+                time.sleep(0.35)
+                return bool(adv.StartServiceW(svc, 0, None))
+            finally:
+                adv.CloseServiceHandle(svc)
+        finally:
+            adv.CloseServiceHandle(mgr)
+    except Exception as exc:
+        log("操作 ViGEmBus 服务失败: %r" % (exc,))
+        return False
+
+
+def _reset_vgamepad_vbus() -> None:
+    """重建 vgamepad 全局 VBUS，修复 import 阶段或休眠唤醒后残留的断连句柄。
+
+    不手动调用 vigem_disconnect / vigem_free：VBus.__del__ 会正常释放，
+    手动释放会导致析构时二次释放 C++ 句柄并崩溃。
+    """
+    import vgamepad.win.virtual_gamepad as vvp
+    vvp.VBUS = vvp.VBus()
+
+
+def ensure_vigem_ready(attempts: int = 8, delay: float = 0.35):
+    """自愈 ViGEmBus 并返回一个可用的 VX360Gamepad；失败返回 (None, 诊断信息)。"""
+    last = "未知错误"
+    state = "UNKNOWN"
+    for i in range(attempts):
+        state, winerr, can_ctl = _vigem_service_query()
+        if state == "NOT_INSTALLED":
+            return None, "未检测到 ViGEmBus 驱动服务（可能尚未安装）"
+        if state not in ("RUNNING", "START_PENDING") and winerr != 5:
+            ok = _vigem_service_action(True)
+            log("ViGEmBus 服务状态 %s，尝试启动: %s" % (state, "成功" if ok else "失败或未授权"))
+            time.sleep(0.25)
+        try:
+            _load_vgamepad(force=(i > 0))
+            _reset_vgamepad_vbus()
+            pad = vg.VX360Gamepad()
+            if i > 0:
+                log("ViGEmBus 在第 %d 次重试后恢复连接" % (i + 1))
+            return pad, ""
+        except Exception as exc:
+            last = repr(exc)
+            log("ViGEmBus 连接失败（%d/%d，服务状态 %s）: %s" % (i + 1, attempts, state, last))
+            if state == "RUNNING" and can_ctl and i in (2, 5):
+                ok = _vigem_service_action(False)
+                log("尝试重启 ViGEmBus 服务: %s" % ("成功" if ok else "失败或未授权"))
+            time.sleep(delay)
+    return None, "%s（服务状态 %s）" % (last, state)
+
+
+def cleanup_stale_instances() -> int:
+    """结束同一路径残留的旧 exe 实例，避免端口与虚拟手柄被假死进程占用。"""
+    if not FROZEN:
+        return 0
+    killed = 0
+    try:
+        k32 = ctypes.windll.kernel32
+        k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                        ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                        ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                        ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                        ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+        k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                                   wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+
+        snap = k32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+        if snap == -1:
+            return 0
+        try:
+            me = os.getpid()
+            target = os.path.normcase(os.path.abspath(sys.executable))
+            # PyInstaller 单文件 exe 会派生父子两个同路径进程；必须排除整条进程树，
+            # 否则会把本次启动的父引导进程误杀，导致外层进程提前退出。
+            parents: dict[int, int] = {}
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                parents[entry.th32ProcessID] = entry.th32ParentProcessID
+                ok = k32.Process32NextW(snap, ctypes.byref(entry))
+            family = {me}
+            cur = me
+            for _ in range(8):
+                cur = parents.get(cur, 0)
+                if not cur or cur in family:
+                    break
+                family.add(cur)
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                pid = entry.th32ProcessID
+                if (pid not in family and entry.th32ParentProcessID not in family
+                        and str(entry.szExeFile).lower() == "crystalwheel.exe"):
+                    h = k32.OpenProcess(0x1000 | 0x0001, False, pid)  # QUERY_LIMITED_INFORMATION | TERMINATE
+                    if h:
+                        try:
+                            buf = ctypes.create_unicode_buffer(32768)
+                            size = wintypes.DWORD(len(buf))
+                            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                                if os.path.normcase(os.path.abspath(buf.value)) == target:
+                                    if k32.TerminateProcess(h, 0):
+                                        killed += 1
+                                        log("已清理残留旧实例 pid=%d" % pid)
+                        finally:
+                            k32.CloseHandle(h)
+                ok = k32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            k32.CloseHandle(snap)
+    except Exception as exc:
+        log("清理残留实例失败: %r" % (exc,))
+    return killed
 # 手机端只允许虚拟手柄按下 LB / RB（左/右转向灯）。
 # 欧卡2 默认手柄布局里 X = 视角放大（放大舱内视角）、B = 仪表盘、A/Y/十字键也各有用途，
 # 这里在服务端白名单拦截，任何前端缓存或旧版页面都发不出 X 等按键，避免误触视角放大。
@@ -1457,6 +1692,7 @@ class PadController:
         self.vx = 0.0   # 视野水平（右为正）
         self.vy = 0.0   # 视野垂直（上为正）
         self._kb: dict[str, bool] = {}
+        self._last_sig = None  # 上一包输出签名：重复包直接跳过 IOCTL / 扫描码
         if self.mode == "keyboard":
             return
         before: set[str] = set()
@@ -1464,12 +1700,16 @@ class PadController:
             before = {d["guid"] for d in di_enum_gamepads()}
         except Exception as exc:
             log("DirectInput 预枚举失败: %r" % (exc,))
-        try:
-            self.pad = vg.VX360Gamepad()
-        except Exception as exc:
-            fatal("虚拟 Xbox 360 手柄创建失败：%r\n"
-                  "请先在电脑上安装 ViGEmBus 驱动（https://github.com/ViGEm/ViGEmBus/releases），"
-                  "安装后重启本程序；若已安装请确认驱动服务正在运行。" % (exc,))
+        self.pad, diag = ensure_vigem_ready()
+        if self.pad is None:
+            if "未检测到 ViGEmBus" in diag:
+                fatal("虚拟 Xbox 360 手柄创建失败：%s\n"
+                      "请先在电脑上安装 ViGEmBus 驱动（https://github.com/ViGEm/ViGEmBus/releases），"
+                      "安装后点「重试启动」即可，无需重启电脑。" % diag)
+            fatal("虚拟 Xbox 360 手柄创建失败：%s\n"
+                  "ViGEmBus 驱动服务可能暂时未就绪（常见于开机 / 休眠唤醒 / 驱动瞬断），"
+                  "程序已自动尝试恢复。请先点「重试启动」；若仍失败，按 Win+R 输入 services.msc "
+                  "找到 ViGEmBus 点「启动」（或重启电脑），不必重装本程序。" % diag)
         self._prime_zero()
         try:
             self.di_index = int(self.pad.get_index())
@@ -1554,6 +1794,7 @@ class PadController:
         except Exception as exc:
             log("按键映射切换释放旧键失败: %r" % (exc,))
         self.keymap = new
+        self._last_sig = None
         return True
 
     def _release_held_keys(self) -> None:
@@ -1640,6 +1881,12 @@ class PadController:
                 btn.add(a)
             elif kid in KEY_DEFS:
                 keys.add(a)
+        # 输出量化到手柄实际分辨率后再去重：高刷手机连发相同包时不再反复打 ViGEmBus IOCTL
+        sig = (int(round(lx * 32767)), int(round(thr * 255)), int(round(brk * 255)),
+               int(round(vx * 32767)), int(round(vy * 32767)),
+               frozenset(btn), frozenset(keys))
+        if sig == getattr(self, "_last_sig", None):
+            return True
         if self.mode == "keyboard":
             try:
                 # 模拟量 → 方向键 / W / S（数字量，带迟滞避免在阈值附近抖动）
@@ -1653,12 +1900,14 @@ class PadController:
                 self._kb_set("brk", brk > (0.03 if cur_b else 0.07))
             except Exception as exc:
                 log("键盘兼容模式输出异常: %r" % (exc,))
+                self._last_sig = None
                 return False
             self.lx, self.thr, self.brk = lx, thr, brk
             self.vx = self.vy = 0.0   # 键盘兼容模式不支持右摇杆视野
             self.pressed = btn
             self.keys = keys
             self._sync_keys()
+            self._last_sig = sig
             return True
         try:
             # 左摇杆 X：转向；RT：油门；LT：刹车；右摇杆：视野（绝对角度，由 TrackIR 变量承载）
@@ -1673,6 +1922,7 @@ class PadController:
             self.pad.update()
         except Exception as exc:
             log("手柄输出异常: %r" % (exc,))
+            self._last_sig = None
             return False
         self.lx, self.thr, self.brk = lx, thr, brk
         self.vx, self.vy = vx, vy
@@ -1680,6 +1930,7 @@ class PadController:
         # 键盘快捷键：按动作集合 → 物理键集合做差量，重复状态不重复注入
         self.keys = keys
         self._sync_keys()
+        self._last_sig = sig
         return True
 
 
@@ -1717,6 +1968,7 @@ class Hub:
                 else:
                     mode = "keyboard"
         self.pad_mode = mode
+        self.pad_lock = threading.RLock()
         self.pad = PadController(mode)
         self.pair = secrets.token_hex(3).upper()  # 6 位配对码
         self.ip = "127.0.0.1"
@@ -1794,6 +2046,42 @@ class Hub:
             self.ets2 = None
             self.ets2_msg = "欧卡2：自动切换初始化失败"
 
+    def recover_pad(self) -> bool:
+        """运行中 ViGEmBus 瞬断后自动重建虚拟手柄，避免用户必须重启软件或电脑。"""
+        if self.pad_mode != "pad":
+            return False
+        log("检测到虚拟手柄输出异常，尝试自动恢复 ViGEmBus…")
+        with self.pad_lock:
+            try:
+                self.pad.release_all()
+            except Exception:
+                pass
+            old_keymap = dict(self.pad.keymap)
+            try:
+                new_pad = PadController(self.pad_mode)
+            except SystemExit:
+                log("虚拟手柄自动恢复失败：" + (FATAL_MSG or ""))
+                return False
+            except Exception as exc:
+                log("虚拟手柄自动恢复失败: %r" % (exc,))
+                return False
+            new_pad.set_keymap(old_keymap)
+            old_pad = self.pad
+            self.pad = new_pad
+            try:
+                old_pad.pad = None  # 避免旧对象析构时再次操作已重建的 VBUS
+            except Exception:
+                pass
+            token = getattr(new_pad, "di_token", "")
+            if token:
+                try:
+                    self.ets2 = Ets2AutoSwitch(token)
+                    self.ets2_msg = self.ets2.ensure()
+                except Exception as exc:
+                    log("恢复后欧卡2 自动切换初始化失败: %r" % (exc,))
+            log("虚拟手柄已自动恢复")
+            return True
+
     @property
     def url(self) -> str:
         return f"https://{self.ip}:{self.https_port}/?p={self.pair}"
@@ -1827,7 +2115,7 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
     log(f"手机已连接: {hub.phone_addr}")
     try:
         await ws.send_json({"type": "hello", "ok": True, "pair": hub.pair, "mode": hub.pad_mode,
-                            "app": APP_NAME, "ver": "2.0"})
+                            "app": APP_NAME, "ver": "2.0.1"})
         async for msg in ws:
             if msg.type == WSMsgType.TEXT:
                 try:
@@ -1840,7 +2128,27 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
                             log("按键映射已更新: " + ", ".join(
                                 f"{a}={k}" for a, k in sorted(hub.pad.keymap.items())))
                         continue
-                    hub.pad.apply(data)
+                    with hub.pad_lock:
+                        ok = hub.pad.apply(data)
+                    if not ok and hub.pad_mode == "pad":
+                        hub._pad_fail = getattr(hub, "_pad_fail", 0) + 1
+                        if (hub._pad_fail >= 12
+                                and not getattr(hub, "_pad_recovering", False)
+                                and time.monotonic() - getattr(hub, "_pad_recover_at", 0.0) > 10.0):
+                            hub._pad_fail = 0
+                            hub._pad_recover_at = time.monotonic()
+                            hub._pad_recovering = True
+
+                            def _recover_async():
+                                try:
+                                    hub.recover_pad()
+                                finally:
+                                    hub._pad_recovering = False
+
+                            # 放到后台线程，避免 DirectInput 枚举 / 驱动重建阻塞事件循环造成方向盘卡顿
+                            threading.Thread(target=_recover_async, name="pw-pad-recover", daemon=True).start()
+                    else:
+                        hub._pad_fail = 0
                     g = str(data.get("gear") or "").strip().upper()
                     if g in GEAR_POS and g != hub.gear_target:
                         hub.gear_target = g
