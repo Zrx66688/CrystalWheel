@@ -672,15 +672,15 @@ function setupLook() {
 const GYRO_YAW_SPAN = 28;      // 度：视野水平满偏基准角度（越小越灵敏）
 const GYRO_PITCH_SPAN = 22;    // 度：视野垂直满偏基准角度
 const GYRO_STEER_SPAN = 30;    // 度：方向盘满舵基准角度（灵敏度 1.0 时右转 30° 打满）
-const GYRO_SMOOTH_TAU = 90;    // ms：低通时间常数，滤掉手抖与传感器高频噪声，保留手动转向跟随
-const GYRO_DEAD_ENTER = 1.4;   // 度：进入转向的最小水平转角（角度域，与灵敏度无关）
-const GYRO_DEAD_EXIT = 0.45;   // 度：回零迟滞阈值，避免死区边界反复进出
+const GYRO_SMOOTH_TAU = 55;    // ms：低通时间常数，滤掉手抖与传感器高频噪声，保留手动转向跟随
+const GYRO_DEAD = 0.30;        // 度：稳定零位半宽（≤0.30° 严格归零，覆盖静止噪声，无迟滞状态）
+const GYRO_SOFT = 0.50;        // 度：软起转过渡带（0.30°~0.80° 平滑起转，回正与再转向走同一条曲线）
 let gyroActive = false;
 let nativeGyroSeen = false;    // 收到原生旋转矢量数据后忽略 Web deviceorientation，避免双源
 let gyroWebBase = null;        // Web 事件的姿态基准 {beta, gamma}
 let gyroWebListener = null;
 let gyroSmoothYaw = 0, gyroSmoothPitch = 0;
-let gyroSmoothSteerDeg = 0, gyroSteerActive = false, gyroSteerOutDeg = 0;
+let gyroSmoothSteerDeg = 0;
 let gyroLastAt = 0;
 let gyroSuppressUntil = 0;     // 方向翻转 / 校准后的短暂冻结窗口，防止瞬间跳变
 let gyroScreenAngle = null;    // 上次记录的屏幕方向角
@@ -691,6 +691,16 @@ function screenAngleDeg() {
 }
 function wrapDeg(d) {
   return ((d + 180) % 360 + 360) % 360 - 180;
+}
+// 连续、无状态的软死区：零位附近稳定归零，小角度平滑起转，
+// 不引入「进入/退出」迟滞状态，回正后立刻可以微调，也不会在回正时突然跳大
+function gyroSoftDead(deg) {
+  const a = Math.abs(deg);
+  if (a <= GYRO_DEAD) return 0;
+  const u = a - GYRO_DEAD;
+  const t = u / GYRO_SOFT;
+  const out = u >= GYRO_SOFT ? u : GYRO_SOFT * t * t * (2 - t);
+  return deg < 0 ? -out : out;
 }
 // 由设备轴增量求「视野向右」yaw 与「视野向上」pitch（转向取 -yaw 得到「方向盘向右」）
 function gyroYawPitch(ax, ay) {
@@ -724,20 +734,9 @@ function applyGyroAxes(ax, ay, worldYaw) {
     const steerDeg = (typeof worldYaw === 'number' && isFinite(worldYaw))
       ? worldYaw : -gyroYawPitch(ax, ay).yaw;
     gyroSmoothSteerDeg += (steerDeg - gyroSmoothSteerDeg) * alpha;
-    // 角度域迟滞死区（与灵敏度无关，进入/退出两侧连续，不会在边界反复进出）
-    const a = Math.abs(gyroSmoothSteerDeg);
-    const sgn = gyroSmoothSteerDeg < 0 ? -1 : 1;
-    if (gyroSteerActive) {
-      if (a <= GYRO_DEAD_EXIT) { gyroSteerActive = false; gyroSteerOutDeg = 0; }
-      else gyroSteerOutDeg = gyroSmoothSteerDeg - sgn * GYRO_DEAD_EXIT;
-    } else if (a >= GYRO_DEAD_ENTER) {
-      gyroSteerActive = true;
-      gyroSteerOutDeg = gyroSmoothSteerDeg - sgn * GYRO_DEAD_ENTER;
-    } else {
-      gyroSteerOutDeg = 0;
-    }
+    // 连续软死区：零位稳定、小角度起转线性，回正与再转向同一条曲线，无迟滞卡顿
     const s = clamp(+cfg.gyroSteerSens || 1, 0.05, 3);
-    gyroSteerVal = clamp((gyroSteerOutDeg / GYRO_STEER_SPAN) * s, -1, 1);
+    gyroSteerVal = clamp((gyroSoftDead(gyroSmoothSteerDeg) / GYRO_STEER_SPAN) * s, -1, 1);
     quickSteer();
     updateGyroSteerUI();
   }
@@ -752,8 +751,6 @@ function onGyroScreenChange() {
   gyroSuppressUntil = performance.now() + 400;
   gyroSmoothYaw = gyroSmoothPitch = 0;
   gyroSmoothSteerDeg = 0;
-  gyroSteerActive = false;
-  gyroSteerOutDeg = 0;
   gyroLastAt = 0;
   gyroWebBase = null;
   gyroLookX = gyroLookY = 0;
@@ -985,10 +982,8 @@ function calibrateGyro() {
   gyroWebBase = null;
   gyroSmoothYaw = gyroSmoothPitch = 0;
   gyroSmoothSteerDeg = 0;
-  gyroSteerActive = false;
-  gyroSteerOutDeg = 0;
   gyroLastAt = 0;
-  gyroSuppressUntil = performance.now() + 260;
+  gyroSuppressUntil = performance.now() + 100;
   gyroScreenAngle = screenAngleDeg();
   gyroLookX = gyroLookY = 0;
   gyroSteerVal = 0;
@@ -1018,8 +1013,6 @@ function syncGyroLook() {
     if (!cfg.gyroSteer) {
       gyroSteerVal = 0;
       gyroSmoothSteerDeg = 0;
-      gyroSteerActive = false;
-      gyroSteerOutDeg = 0;
     }
     syncGyroSteerLayout();
     syncGyroOrientationLock();
@@ -1031,10 +1024,8 @@ function syncGyroLook() {
     gyroWebBase = null;
     gyroSmoothYaw = gyroSmoothPitch = 0;
     gyroSmoothSteerDeg = 0;
-    gyroSteerActive = false;
-    gyroSteerOutDeg = 0;
     gyroLastAt = 0;
-    gyroSuppressUntil = performance.now() + 260;
+    gyroSuppressUntil = performance.now() + 100;
     gyroScreenAngle = screenAngleDeg();
     gyroLookX = gyroLookY = 0;
     gyroSteerVal = 0;
@@ -1048,8 +1039,6 @@ function syncGyroLook() {
     gyroSteerVal = 0;
     gyroSmoothYaw = gyroSmoothPitch = 0;
     gyroSmoothSteerDeg = 0;
-    gyroSteerActive = false;
-    gyroSteerOutDeg = 0;
     gyroLastAt = 0;
     if (gyroWebListener) {
       window.removeEventListener('deviceorientation', gyroWebListener, true);
