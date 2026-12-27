@@ -72,6 +72,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private SharedPreferences prefs;
     private boolean onSetup = true;
+    private boolean usbMode = false;
     private boolean autoRetried = false;
     private boolean altTried = false;
     private float nativeTouchX = 0f, nativeTouchY = 0f;
@@ -332,7 +333,7 @@ public class MainActivity extends Activity {
         if (errorDialog != null && errorDialog.isShowing()) return;
         errorDialog = new AlertDialog.Builder(this)
                 .setTitle("连接不上电脑")
-                .setMessage("请确认：\n· 电脑端 CrystalWheel.exe 已启动\n· 手机和电脑在同一个 Wi-Fi\n· Windows 防火墙已允许 Crystal Wheel 访问专用网络")
+                .setMessage("请确认：\n· 电脑端 CrystalWheel.exe 已启动\n· Wi-Fi 方式：手机和电脑在同一个 Wi-Fi\n· USB 数据线方式：插好数据线，手机开「USB 网络共享」，或电脑端点「一键建立 USB 直连」并填入 127.0.0.1\n· Windows 防火墙已允许 Crystal Wheel 访问专用网络")
                 .setPositiveButton("重试", (d, w) -> openSavedOrSetup())
                 .setNeutralButton("重新配对", (d, w) -> {
                     prefs.edit().remove("code").remove("ip").remove("alt_ips").apply();
@@ -380,6 +381,20 @@ public class MainActivity extends Activity {
 
     private JSONObject pickServer(List<JSONObject> list) {
         if (list == null || list.isEmpty()) return null;
+        // USB 数据线模式：优先使用 USB 网络共享网卡地址，避免误选 Wi-Fi 地址
+        if (usbMode) {
+            for (JSONObject o : list) {
+                JSONArray usb = o.optJSONArray("usb_ips");
+                if (usb != null && usb.length() > 0) {
+                    try {
+                        JSONObject copy = new JSONObject(o.toString());
+                        copy.put("ip", usb.optString(0));
+                        return copy;
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
         String saved = prefs.getString("ip", "");
         for (JSONObject o : list) {
             if (saved != null && !saved.isEmpty() && saved.equals(o.optString("ip"))) return o;
@@ -454,6 +469,8 @@ public class MainActivity extends Activity {
                         c.put("https_port", port);
                         JSONArray alts = o.optJSONArray("alt_ips");
                         if (alts != null) c.put("alt_ips", alts);
+                        JSONArray usb = o.optJSONArray("usb_ips");
+                        if (usb != null) c.put("usb_ips", usb);
                         out.add(c);
                     } catch (SocketTimeoutException te) {
                         // 继续等到超时截止
@@ -616,6 +633,29 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void discover() {
             runOnUiThread(() -> runDiscovery(list -> dispatchDiscovered(list)));
+        }
+
+        @JavascriptInterface
+        public void usbMode(final boolean on) {
+            usbMode = on;
+        }
+
+        @JavascriptInterface
+        public String savedCode() {
+            return prefs.getString("code", "");
+        }
+
+        /** 从驾驶页切换到 USB 数据线配对：保留配对码，回到配对页并默认 USB 模式。 */
+        @JavascriptInterface
+        public void usbSetup() {
+            runOnUiThread(() -> {
+                usbMode = true;
+                prefs.edit().remove("ip").remove("alt_ips").apply();
+                autoRetried = false;
+                altTried = false;
+                lastDiscoveredAlts = new ArrayList<>();
+                loadSetup();
+            });
         }
 
         @JavascriptInterface

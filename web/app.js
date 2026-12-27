@@ -3044,6 +3044,10 @@ async function connDiagRefresh() {
       '【电脑端】',
       '主地址：' + (d.ip || '?') + ':' + d.https_port,
       '备选地址：' + ((d.lan_ips || []).join('、') || '无'),
+      'USB 数据线：' + (d.usb_link === 'adb' ? 'ADB 直连（127.0.0.1）' :
+        d.usb_link === 'usb' ? 'USB 网络共享' : 'Wi-Fi 局域网') +
+        ' · USB 网卡：' + ((d.usb_ips || []).join('、') || '未检测到') +
+        ' · 内置 adb：' + (d.adb_available ? '就绪' : '不可用'),
       '证书 SAN：' + ((d.cert_san || []).join('、') || '未知') + '（剩余 ' + (d.cert_days || '?') + ' 天）',
       'UDP 自动发现：' + (d.discovery_ok === false ? '失败（需手动输入电脑地址）' : '正常'),
       '手柄模式：' + (d.pad_mode || '?') + ' · ViGEmBus：' + (d.vigem_bus || '?'),
@@ -3151,6 +3155,14 @@ function bindSettings() {
   if (diagIssueBtn) diagIssueBtn.addEventListener('click', diagIssue);
   const connDiagBtn = $('connDiagBtn');
   if (connDiagBtn) connDiagBtn.addEventListener('click', connDiagOpen);
+  const usbSetupBtn = $('usbSetupBtn');
+  if (usbSetupBtn) usbSetupBtn.addEventListener('click', () => {
+    if (window.PW && typeof window.PW.usbSetup === 'function') {
+      try { window.PW.usbSetup(); } catch (e) { toast('切换失败：' + (e && e.message ? e.message : e)); }
+    } else {
+      toast('请在 Crystal Wheel App 内使用 USB 数据线连接');
+    }
+  });
   const connDiagRefreshBtn = $('connDiagRefreshBtn');
   if (connDiagRefreshBtn) connDiagRefreshBtn.addEventListener('click', connDiagRefresh);
   const connDiagCopyBtn = $('connDiagCopyBtn');

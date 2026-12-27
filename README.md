@@ -2,7 +2,7 @@
 
 > **遇到 Bug？也可以下载源码，让 AI 在本地帮你修复**：修好后请让 AI 描述**修复的问题和过程**，并附上 `git diff` 补丁（或直接提交 PR），发送至邮箱 `qwer1653Zhu@Gmail.com` 或 QQ `2213913336`，作者核对后会合并进后续版本。
 
-把手机变成电脑游戏方向盘：手机端提供虚拟方向盘、线性踏板和自定义按键，通过局域网 HTTPS / WebSocket 把操作实时发给电脑端，电脑端用 ViGEmBus 虚拟 Xbox 360 手柄（XInput）输出给游戏。
+把手机变成电脑游戏方向盘：手机端提供虚拟方向盘、线性踏板和自定义按键，通过 **Wi-Fi 局域网或 USB 数据线**的 HTTPS / WebSocket 把操作实时发给电脑端，电脑端用 ViGEmBus 虚拟 Xbox 360 手柄（XInput）输出给游戏。
 
 针对 **Euro Truck Simulator 2 / American Truck Simulator** 做了适配：车辆仪表遥测、按键状态同步。
 
@@ -19,6 +19,7 @@
 - **陀螺仪感应转向**：在设置「转向 → 转向方式」下拉框选择「方向盘」或「陀螺仪感应转向」，手机往右转方向盘就往右打、往左转就往左打，转向取自**世界水平转角**（与屏幕方向无关，手机倒置翻转也不会反号），经低通滤波与连续软死区处理，静止不抖、回正再转向可细腻微调；开启时锁定屏幕横屏方向，若系统仍发生翻转会自动回正校准；独立灵敏度 0.05~3.0 可调，点校准立即回正并稳定零点（需安装新版 APK 启用世界水平转角与原生锁屏）；与「陀螺仪控制视野」**互斥**，开启其中一个会自动关闭另一个。开启后主界面自动变为**屏幕左侧刹车贴左边缘、右侧油门贴右边缘**（滑块大小不变），左转灯 / 右转灯分别位于刹车 / 油门上方，双手拇指控踏板、倾斜手机转向；在设置里可用「刹车距左边缘 / 油门距右边缘」滑块，或点「调整踏板位置」回到主界面拖动高亮踏板，在一定范围内分别调节水平位置（正常驾驶不显示任何调节按钮）。
 - **多尺寸自适应**：按屏幕宽高分档适配，小屏自动隐藏次要按键，不改动用户配置。
 - **仪表盘与状态同步**：通过随附 `scs-telemetry.dll` 读取 SCS 遥测，显示时速 / 转速 / 挡位 / 定速巡航 / 限速 / 油量续航；超速时时速表半圆周围亮起红色呼吸光晕；双闪、转向灯、手刹、爆闪灯、ACC 巡航、大灯（关 / 示宽 / 近光 / 远光）与雨刷（关 / 间歇 / 慢 / 中 / 快）随游戏内状态高亮并显示档位角标。
+- **USB 数据线连接（可选，不依赖 Wi-Fi）**：除同局域网外，只需一根 USB 数据线即可连接，两种方式任选其一——① 手机开「USB 网络共享」，电脑自动识别 RNDIS 网卡并加入证书与自动发现，无需 USB 调试；② 手机开「USB 调试」，点电脑端「USB 数据线 → 一键建立 USB 直连」，由内置 `adb.exe` 建立 `adb reverse`，手机直接访问 `127.0.0.1:8443`，完全绕开路由器与防火墙。可在手机端「设置 → 问题反馈 → 切换 USB 数据线连接」随时切换，配对码保留。
 - **桌面端面板**：配对二维码 / 配对码、连接状态、实时手柄输出；「欧卡2 状态」卡片右下角提供 **▶ 启动欧卡2**（快捷键 `Alt+E`），自动识别 Steam 库 / 注册表 / 运行进程里的欧卡2 目录，启动前装好仪表遥测插件再启动游戏，识别不到时可手动选择并记住 `eurotrucks2.exe`；点窗口 X 静默最小化到托盘，不打扰游戏。
 - **版本更新检查**：电脑端启动自动检查 GitHub Releases，**只有发布了新的 Release（版本号变大）才弹窗提醒**；同一 Release 内原地替换安装包不会在启动时打扰你，可随时在电脑端「设置 → 检查更新」或手机端「设置 → 软件更新 → 检查更新」查看，并明确提示电脑端 exe 与手机 APK 是否需要重新下载 / 重装。
 - **诊断日志与问题反馈**：电脑端「设置 → 诊断与日志」、手机端「设置 → 问题反馈」可填写**问题描述**并一键上传脱敏诊断报告（自动隐藏 IP 主机位、配对码、用户名、路径、邮箱与令牌），返回 6 位诊断码便于反馈；可选附带电脑端窗口 / 手机画面截图；未捕获异常自动写入 `crash.log`，下次启动提醒上传；手机端「连接诊断」可查看主/备选 IP、证书 SAN、WebSocket 延迟、传感器与 WebView 状态。默认不会自动上传，可在设置中清空上传地址关闭。
@@ -27,7 +28,7 @@
 
 - Windows 10 / 11
 - [ViGEmBus 驱动](https://github.com/ViGEm/ViGEmBus/releases)（虚拟 Xbox 360 手柄必需；未安装时程序会弹窗提示下载，安装后重启本程序）
-- 手机与电脑在同一局域网
+- 手机与电脑在同一局域网，或只用一根 USB 数据线直连（见下方「USB 数据线连接」）
 - 仅从源码自行运行才需要 Python 3.10+；直接运行 Release 附带的 `CrystalWheel.exe` 无需安装 Python
 
 ## 快速开始
@@ -45,6 +46,15 @@ python server.py
 
 1. **安装 Android App**：直接安装 Release 附带的 `CrystalWheel.apk`（仅负责配对与陀螺仪/锁屏，驾驶页仍由电脑端实时下发）。
 2. **浏览器直接打开**：访问面板显示的 `https://<电脑局域网IP>:8443/?p=<配对码>`（自签名证书需点「继续访问」）。
+
+### USB 数据线连接（不想用 Wi-Fi 时）
+
+插上手机数据线后，两种方式任选其一（配对码与 Wi-Fi 方式完全相同）：
+
+1. **USB 网络共享（推荐，零门槛）**：手机打开「设置 → 更多连接 / 便携式热点 → USB 网络共享」；电脑会自动识别 USB 网卡，电脑端「USB 数据线」窗口会显示 USB 地址，手机 App 配对页切到「USB 数据线」也会自动搜到该地址，填入配对码即可。无需开启 USB 调试、无需 root。
+2. **ADB 直连（更稳定，完全绕开网络）**：手机打开「设置 → 开发者选项 → USB 调试」，插线后在手机弹窗点「允许」；在电脑端点「USB 数据线 → 一键建立 USB 直连」，然后在手机 App 配对页点「填入 ADB 直连地址 127.0.0.1:8443」，输入配对码即可。程序已内置 `adb.exe`，无需另装 Android SDK。
+
+已配对的用户可在手机端「设置 → 问题反馈 → 切换 USB 数据线连接」直接切到 USB 配对页（配对码自动保留）；电脑端「USB 数据线」窗口也可一键把二维码切换到 USB / ADB 地址，或恢复 Wi-Fi 地址。
 
 首次使用建议：**先启动本程序，再启动欧卡2**，让虚拟手柄在游戏启动前就位；也可直接点桌面端「▶ 启动欧卡2」（`Alt+E`）自动识别目录并启动。仪表遥测插件 `scs-telemetry.dll` 会由程序自动安装到游戏 `bin/win_x64/plugins/`，首次需重启一次游戏（若通过「启动欧卡2」进入，则启动前已自动装好，无需再重启）。
 
@@ -105,6 +115,9 @@ java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release \
 .
 ├── server.py               # 电脑端服务：HTTPS/WSS、虚拟手柄、遥测、存档自动切换
 ├── desktop_ui.py           # PySide6 桌面端窗口与系统托盘
+├── usb_link.py             # USB 数据线连接：RNDIS 网卡识别与内置 adb reverse
+├── adb/                    # 内置 Android SDK Platform Tools 的 adb.exe（Apache-2.0）
+├── diagnostics.py          # 脱敏诊断报告、崩溃记录与诊断码
 ├── requirements.txt        # Python 依赖
 ├── CrystalWheel.ico          # 程序图标
 ├── scs-telemetry.dll       # SCS 遥测插件（程序自动安装到游戏）
@@ -123,6 +136,7 @@ java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release \
 
 - [`scs-telemetry.dll`](https://github.com/RenCloud/scs-sdk-plugin) 来自 **RenCloud/scs-sdk-plugin**（MIT 许可，基于 [nlhans/ets2-sdk-plugin](https://github.com/nlhans/ets2-sdk-plugin)）。该插件把 SCS Telemetry SDK 数据写入共享内存 `Local\SCSTelemetry`（rev 12），本程序通过 `ctypes` 只读方式获取仪表数据；其版权归原作者所有，随程序附带仅为省去用户手动安装步骤。
 - 虚拟手柄依赖 [ViGEmBus](https://github.com/ViGEm/ViGEmBus) 与 [vgamepad](https://github.com/leonmass/vgamepad)；HTTPS/WebSocket 服务使用 [aiohttp](https://github.com/aio-libs/aiohttp)（Apache-2.0）。
+- 内置 `adb.exe` 与 `AdbWinApi.dll` / `AdbWinUsbApi.dll` 来自 [Android SDK Platform Tools](https://developer.android.com/studio/releases/platform-tools)（Apache-2.0，许可声明见 `adb/NOTICE.txt`），仅用于「USB 数据线 → ADB 直连」。
 - 遥测数据格式参考 [SCS Software Telemetry SDK](https://modding.scssoft.com/wiki/Documentation/Engine/SDK/Telemetry)。
 
 ## 支持作者

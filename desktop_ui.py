@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -58,7 +59,7 @@ TUTORIAL_HTML = """
 <div style="line-height:170%">
 <b style="color:#ffa1d6;font-size:14px">快速上手</b><br>
 1. 先在电脑上启动 <b>Crystal Wheel</b>，再打开<b>欧卡2</b>（虚拟 Xbox 360 手柄需在游戏启动前就位）。也可直接点右下角「<b>▶ 启动欧卡2</b>」或按 <b>Alt+E</b>，程序会自动识别欧卡2 安装目录、装好仪表遥测插件并启动游戏；识别不到时会弹窗让你手动选择 eurotrucks2.exe 并记住路径。<br>
-2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 打开会自动搜到本电脑，输入配对码即可（只需配对一次，以后自动连接、全屏横屏驾驶）；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」）。<br>
+2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 打开会自动搜到本电脑，输入配对码即可（只需配对一次，以后自动连接、全屏横屏驾驶）；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」）。<b>不想用 Wi-Fi 时，只用一根 USB 数据线也能连</b>：点左侧「USB 数据线」按钮，按提示开手机「USB 网络共享」，或用内置 adb 一键直连。<br>
 3. 手柄会自动切换为 Crystal Wheel 虚拟手柄，直接进游戏即可，退出本程序自动还原存档。<br>
 4. 若某项功能没反应：在欧卡2「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。<br><br>
 
@@ -499,8 +500,17 @@ class MainWindow(QMainWindow):
         self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy.clicked.connect(self._copy_url)
         row_copy.addWidget(self.btn_copy)
-        row_copy.addStretch(1)
+        self.btn_usb = QPushButton("USB 数据线")
+        self.btn_usb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_usb.setToolTip("不用 Wi-Fi，插一根数据线连接手机（USB 网络共享 / ADB 直连）")
+        self.btn_usb.clicked.connect(self._show_usb_dialog)
+        row_copy.addWidget(self.btn_usb)
         lay.addLayout(row_copy)
+
+        self.lbl_link = QLabel("当前：Wi-Fi 局域网")
+        self.lbl_link.setObjectName("tiny")
+        self.lbl_link.setStyleSheet("color:#a58c98;font-size:11px")
+        lay.addWidget(self.lbl_link)
 
         # 配对码
         pairBox = QFrame()
@@ -697,6 +707,172 @@ class MainWindow(QMainWindow):
         sc.setFrameShape(QFrame.Shape.NoFrame)
         sc.setWidget(lab)
         lay.addWidget(sc, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        btn_close = QPushButton("关闭")
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_close.clicked.connect(dlg.accept)
+        row.addWidget(btn_close)
+        lay.addLayout(row)
+        dlg.exec()
+
+    def _panel_api(self, path: str, body: dict | None = None) -> dict:
+        """调用本机调试面板 API（用于 USB 数据线状态与一键直连）。"""
+        port = getattr(self.hub, "panel_port", 0)
+        if not port:
+            return {}
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d%s" % (port, path),
+            data=data,
+            method="POST" if body is not None else "GET",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception as exc:
+            self.srv.log("面板 API %s 失败: %r" % (path, exc))
+            return {}
+
+    def _show_usb_dialog(self) -> None:
+        """USB 数据线连接向导：USB 网络共享（零门槛）与内置 adb 直连（进阶）。"""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("USB 数据线连接 · Crystal Wheel")
+        dlg.setStyleSheet("QDialog{background:#0a0709}QLabel{color:#dccbd4}")
+        dlg.resize(540, 560)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+
+        head = QLabel("只用一根 USB 数据线即可连接，不依赖 Wi-Fi / 路由器 / 防火墙。两种方式任选其一：")
+        head.setWordWrap(True)
+        head.setStyleSheet("color:#f8eef4;font-size:13px;font-weight:600")
+        lay.addWidget(head)
+
+        # 方式一：USB 网络共享
+        box1 = QFrame()
+        box1.setStyleSheet("QFrame{background:#140c11;border:1px solid #3a2232;border-radius:12px}")
+        b1 = QVBoxLayout(box1)
+        b1.setContentsMargins(14, 12, 14, 12)
+        b1.setSpacing(6)
+        t1 = QLabel("① USB 网络共享（推荐 · 不用开启 USB 调试）")
+        t1.setStyleSheet("color:#ffa1d6;font-size:13px;font-weight:700")
+        b1.addWidget(t1)
+        s1 = QLabel("手机：设置 → 更多连接 / 便携式热点 → 打开「USB 网络共享」\n"
+                    "电脑：Windows 自动识别 USB 网卡，地址会自动出现在下方，手机 App 也会自动搜到。")
+        s1.setWordWrap(True)
+        s1.setStyleSheet("color:#bfa9b4;font-size:12px")
+        b1.addWidget(s1)
+        lbl_usb_ip = QLabel("检测中…")
+        lbl_usb_ip.setWordWrap(True)
+        lbl_usb_ip.setStyleSheet("color:#ffb547;font-size:12px")
+        b1.addWidget(lbl_usb_ip)
+        r1 = QHBoxLayout()
+        b_refresh = QPushButton("刷新检测")
+        b_use_usb = QPushButton("用 USB 地址显示二维码")
+        for b in (b_refresh, b_use_usb):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            r1.addWidget(b)
+        r1.addStretch(1)
+        b1.addLayout(r1)
+        lay.addWidget(box1)
+
+        # 方式二：ADB 直连
+        box2 = QFrame()
+        box2.setStyleSheet("QFrame{background:#140c11;border:1px solid #3a2232;border-radius:12px}")
+        b2 = QVBoxLayout(box2)
+        b2.setContentsMargins(14, 12, 14, 12)
+        b2.setSpacing(6)
+        t2 = QLabel("② ADB 数据线直连（更稳定 · 完全绕开网络）")
+        t2.setStyleSheet("color:#ffa1d6;font-size:13px;font-weight:700")
+        b2.addWidget(t2)
+        s2 = QLabel("手机：设置 → 开发者选项 → 打开「USB 调试」，插线后在手机弹窗点「允许」。\n"
+                    "电脑：点击下方按钮一键建立 adb reverse，手机填 127.0.0.1:8443（配对码不变）。")
+        s2.setWordWrap(True)
+        s2.setStyleSheet("color:#bfa9b4;font-size:12px")
+        b2.addWidget(s2)
+        lbl_adb = QLabel("检测中…")
+        lbl_adb.setWordWrap(True)
+        lbl_adb.setStyleSheet("color:#ffb547;font-size:12px")
+        b2.addWidget(lbl_adb)
+        r2 = QHBoxLayout()
+        b_adb = QPushButton("一键建立 USB 直连")
+        b_wifi = QPushButton("恢复 Wi-Fi 地址")
+        for b in (b_adb, b_wifi):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            r2.addWidget(b)
+        r2.addStretch(1)
+        b2.addLayout(r2)
+        lay.addWidget(box2)
+
+        lbl_cur = QLabel("当前二维码地址：-")
+        lbl_cur.setWordWrap(True)
+        lbl_cur.setStyleSheet("color:#a58c98;font-size:11.5px")
+        lay.addWidget(lbl_cur)
+
+        def refresh() -> dict:
+            st = self._panel_api("/api/usb/status")
+            ips = list(st.get("usb_ips") or [])
+            if ips:
+                lbl_usb_ip.setText("已检测到 USB 网卡：" + "、".join(ips))
+                lbl_usb_ip.setStyleSheet("color:#ffa1d6;font-size:12px")
+            else:
+                lbl_usb_ip.setText("暂未检测到 USB 网卡：请插好数据线，并在手机上打开「USB 网络共享」")
+                lbl_usb_ip.setStyleSheet("color:#ffb547;font-size:12px")
+            adb_ok = bool(st.get("adb_available"))
+            devs = list(st.get("devices") or [])
+            auth = [d for d in devs if d.get("state") == "device"]
+            unauth = [d for d in devs if d.get("state") == "unauthorized"]
+            if not adb_ok:
+                msg = "内置 adb 不可用"
+            elif auth:
+                msg = "已识别 %d 台手机（%s）" % (len(auth), auth[0].get("serial", ""))
+            elif unauth:
+                msg = "手机已插入但未授权：请在手机弹窗点「允许 USB 调试」"
+            else:
+                msg = "内置 adb 就绪，等待插入已开启「USB 调试」的手机"
+            if st.get("reverse_ok"):
+                msg += " · USB 直连已建立"
+            lbl_adb.setText(msg)
+            lbl_adb.setStyleSheet("color:%s;font-size:12px" % ("#ffa1d6" if st.get("reverse_ok") else "#ffb547"))
+            lbl_cur.setText("当前二维码地址：" + (self.hub.url or "-"))
+            return st
+
+        def use_usb() -> None:
+            st = refresh()
+            if not (st.get("usb_ips") or []):
+                QMessageBox.information(dlg, "USB 网络共享",
+                                        "还没检测到 USB 网卡。\n请先用数据线连接手机，并在手机上打开「USB 网络共享」，再点刷新检测。")
+                return
+            self._panel_api("/api/usb/link", {"link": "usb"})
+            refresh()
+
+        def do_adb() -> None:
+            res = self._panel_api("/api/usb/reverse", {})
+            if res.get("ok"):
+                self._panel_api("/api/usb/link", {"link": "adb"})
+                refresh()
+                QMessageBox.information(dlg, "USB 直连已建立",
+                                        "电脑端已把端口映射到手机 127.0.0.1。\n"
+                                        "打开手机 Crystal Wheel App，在「USB 数据线」里选「ADB 直连」填入 127.0.0.1:%d，"
+                                        "输入配对码 %s 即可；左侧二维码也已同步更新。" %
+                                        (getattr(self.hub, "https_port", 8443), getattr(self.hub, "pair", "")))
+            else:
+                QMessageBox.warning(dlg, "USB 直连失败",
+                                    str(res.get("msg") or "未能建立 adb reverse，请确认手机已开启 USB 调试并点允许。"))
+                refresh()
+
+        def use_wifi() -> None:
+            self._panel_api("/api/usb/link", {"link": "wifi"})
+            refresh()
+
+        b_refresh.clicked.connect(refresh)
+        b_use_usb.clicked.connect(use_usb)
+        b_adb.clicked.connect(do_adb)
+        b_wifi.clicked.connect(use_wifi)
+        refresh()
+
         row = QHBoxLayout()
         row.addStretch(1)
         btn_close = QPushButton("关闭")
@@ -1206,6 +1382,13 @@ class MainWindow(QMainWindow):
                     self.qr.setText("二维码暂不可用\n请点「复制手机地址」")
             if self.lbl_pair.text() != hub.pair:
                 self.lbl_pair.setText(hub.pair)
+
+        link = getattr(hub, "usb_link", "wifi")
+        link_text = {"wifi": "当前：Wi-Fi 局域网",
+                     "usb": "当前：USB 网络共享",
+                     "adb": "当前：USB 直连（ADB）"}.get(link, "当前：Wi-Fi 局域网")
+        if self.lbl_link.text() != link_text:
+            self.lbl_link.setText(link_text)
 
         msg = getattr(hub, "ets2_msg", "") or ""
         if msg:

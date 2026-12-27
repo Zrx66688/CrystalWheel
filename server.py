@@ -58,6 +58,11 @@ try:
 except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
     diagnostics = None
 
+try:
+    import usb_link
+except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
+    usb_link = None
+
 # 关键事件环形缓存：仅用于用户主动请求的诊断报告，不参与正常运行
 DIAG_EVENTS: deque[str] = deque(maxlen=80)
 _DIAG_EVENT_KEYS = ("FATAL", "失败", "异常", "恢复", "已连接", "已断开", "启动", "ViGEmBus", "遥测", "按键映射")
@@ -2056,6 +2061,8 @@ class Hub:
         self.pair = secrets.token_hex(3).upper()  # 6 位配对码
         self.ip = "127.0.0.1"
         self.lan_ips: list[str] = []
+        self.usb_ips: list[str] = []      # USB 网络共享（RNDIS）网卡地址
+        self.usb_link: str = "wifi"       # 当前期望的连接方式：wifi / usb / adb
         self.https_port = 8443
         self.panel_port = 8080
         self.ws = None
@@ -2172,6 +2179,11 @@ class Hub:
 
     @property
     def url(self) -> str:
+        link = getattr(self, "usb_link", "wifi")
+        if link == "adb":
+            return f"https://127.0.0.1:{self.https_port}/?p={self.pair}"
+        if link == "usb" and getattr(self, "usb_ips", []):
+            return f"https://{self.usb_ips[0]}:{self.https_port}/?p={self.pair}"
         return f"https://{self.ip}:{self.https_port}/?p={self.pair}"
 
 
@@ -2552,6 +2564,9 @@ async def diagnostics_network_handler(request: web.Request) -> web.StreamRespons
         "ets2_steer": ets2_steer,
         "ip": getattr(hub, "ip", ""),
         "lan_ips": list(getattr(hub, "lan_ips", []) or []),
+        "usb_ips": list(getattr(hub, "usb_ips", []) or []),
+        "usb_link": getattr(hub, "usb_link", "wifi"),
+        "adb_available": bool(usb_link and usb_link.find_adb()),
         "https_port": getattr(hub, "https_port", None),
         "panel_port": getattr(hub, "panel_port", None),
         "cert_san": san,
@@ -2638,14 +2653,92 @@ async def panel_status(request: web.Request) -> web.StreamResponse:
         "ip": hub.ip,
         "port": hub.https_port,
         "url": hub.url,
+        "usb_ips": list(getattr(hub, "usb_ips", []) or []),
+        "usb_link": getattr(hub, "usb_link", "wifi"),
+        "adb_available": bool(usb_link and usb_link.find_adb()),
     })
 
 
 async def panel_shutdown(request: web.Request) -> web.StreamResponse:
     hub: Hub = request.app["hub"]
+    # 退出时清理 USB 反向端口映射，避免残留占用
+    if usb_link and getattr(hub, "usb_link", "") == "adb":
+        usb_link.adb_reverse_remove(hub.https_port)
     if hub.stop_event is not None:
         hub.stop_event.set()
     return web.json_response({"ok": True})
+
+
+async def panel_usb_status(request: web.Request) -> web.StreamResponse:
+    """USB 数据线连接状态：RNDIS 网卡地址 + 内置 adb 设备状态。"""
+    hub: Hub = request.app["hub"]
+    st = usb_link.usb_status(hub.https_port) if usb_link else {
+        "adb_available": False, "adb_bundled": False, "adb_path": "",
+        "devices": [], "usb_ips": [], "reverse_ok": False, "reverse_addr": "",
+    }
+    ips = list(dict.fromkeys(list(getattr(hub, "usb_ips", []) or []) + list(st.get("usb_ips") or [])))
+    st["usb_ips"] = ips
+    st["usb_link"] = getattr(hub, "usb_link", "wifi")
+    st["https_port"] = hub.https_port
+    st["pair"] = hub.pair
+    st["wifi_url"] = hub.url
+    st["usb_url"] = f"https://{ips[0]}:{hub.https_port}/?p={hub.pair}" if ips else ""
+    st["adb_url"] = f"https://127.0.0.1:{hub.https_port}/?p={hub.pair}"
+    return web.json_response(st, headers={"Cache-Control": "no-store"})
+
+
+async def panel_usb_reverse(request: web.Request) -> web.StreamResponse:
+    """一键建立 ADB USB 直连：adb reverse tcp:<port> tcp:<port>。"""
+    hub: Hub = request.app["hub"]
+    if not usb_link:
+        return web.json_response({"ok": False, "error": "USB 模块不可用"}, status=500)
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    serial = str(body.get("serial") or "").strip()
+    ok, msg = usb_link.adb_reverse(hub.https_port, serial)
+    if ok:
+        hub.usb_link = "adb"
+        log("USB 数据线直连已建立：127.0.0.1:%d（%s）" % (hub.https_port, serial or "默认设备"))
+    else:
+        log("USB 直连失败：%s" % msg)
+    return web.json_response({
+        "ok": ok, "msg": msg,
+        "addr": f"127.0.0.1:{hub.https_port}" if ok else "",
+        "url": f"https://127.0.0.1:{hub.https_port}/?p={hub.pair}" if ok else "",
+        "pair": hub.pair,
+    })
+
+
+async def panel_usb_reverse_remove(request: web.Request) -> web.StreamResponse:
+    hub: Hub = request.app["hub"]
+    if usb_link:
+        usb_link.adb_reverse_remove(hub.https_port)
+    if getattr(hub, "usb_link", "") == "adb":
+        hub.usb_link = "wifi"
+    return web.json_response({"ok": True})
+
+
+async def panel_usb_link(request: web.Request) -> web.StreamResponse:
+    """切换桌面面板/二维码使用的连接方式。"""
+    hub: Hub = request.app["hub"]
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    link = str(body.get("link") or "wifi").strip()
+    if link not in ("wifi", "usb", "adb"):
+        return web.json_response({"ok": False, "error": "未知连接方式"}, status=400)
+    hub.usb_link = link
+    if link == "usb" and getattr(hub, "usb_ips", []):
+        url = f"https://{hub.usb_ips[0]}:{hub.https_port}/?p={hub.pair}"
+    elif link == "adb":
+        url = f"https://127.0.0.1:{hub.https_port}/?p={hub.pair}"
+    else:
+        url = hub.url
+    return web.json_response({"ok": True, "link": link, "url": url})
 
 
 # ---------------- 证书 ----------------
@@ -2805,11 +2898,58 @@ async def start_https(app: web.Application, hub: Hub, port: int, ssl_ctx: ssl.SS
         try:
             await site.start()
             hub.https_port = p
+            hub._https_runner = runner
+            hub._https_site = site
             return True
         except OSError:
             continue
     await runner.cleanup()
     return False
+
+
+async def _reload_https_ssl(hub: Hub, ssl_ctx: ssl.SSLContext) -> None:
+    """USB 网卡热插拔后重签证书并热替换 HTTPS 监听（保持端口不变）。"""
+    runner = getattr(hub, "_https_runner", None)
+    site = getattr(hub, "_https_site", None)
+    if runner is None or site is None:
+        return
+    await site.stop()
+    site = web.TCPSite(runner, "0.0.0.0", hub.https_port, ssl_context=ssl_ctx)
+    await site.start()
+    hub._https_site = site
+
+
+async def usb_watch_loop(hub: Hub) -> None:
+    """监测 Android USB 网络共享（RNDIS）网卡插入/拔出，自动把地址加入发现与证书 SAN。"""
+    if usb_link is None:
+        return
+    while True:
+        try:
+            await asyncio.sleep(3)
+            ips = usb_link.usb_ip_candidates()
+            if ips == list(getattr(hub, "usb_ips", []) or []):
+                continue
+            prev = list(getattr(hub, "usb_ips", []) or [])
+            added = [x for x in ips if x not in prev]
+            removed = [x for x in prev if x not in ips]
+            hub.usb_ips = ips
+            new_lan = [x for x in ips if x not in hub.lan_ips]
+            if new_lan:
+                hub.lan_ips = list(dict.fromkeys(hub.lan_ips + new_lan))
+                try:
+                    cert_path, key_path = ensure_cert(hub.ip, hub.lan_ips)
+                    await _reload_https_ssl(hub, make_ssl_context(cert_path, key_path))
+                    log("USB 数据线网卡已就绪，已加入证书 SAN：%s" % ", ".join(new_lan))
+                except Exception as exc:
+                    log("USB 网卡证书更新失败（App 仍可直连）：%r" % (exc,))
+            if added:
+                log("检测到 USB 网络共享网卡：%s" % ", ".join(added))
+            if removed:
+                log("USB 网络共享网卡已断开：%s" % ", ".join(removed))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
 
 async def start_panel(app: web.Application, hub: Hub, port: int) -> bool:
@@ -2847,11 +2987,16 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
             app_id = "PocketWheel"  # 兼容更早期手机 App
         else:
             return
+        usb_ips = [x for x in getattr(self.hub, "usb_ips", []) or []]
+        alt_ips = [x for x in (list(getattr(self.hub, "lan_ips", []) or []) + usb_ips)
+                   if x != self.hub.ip]
         info = json.dumps({
             "app": app_id, "name": socket.gethostname(),
             "ip": self.hub.ip, "https_port": self.hub.https_port,
             "panel_port": self.hub.panel_port,
-            "alt_ips": [x for x in getattr(self.hub, "lan_ips", []) if x != self.hub.ip],
+            "alt_ips": list(dict.fromkeys(alt_ips)),
+            "usb_ips": usb_ips,
+            "link": getattr(self.hub, "usb_link", "wifi"),
         }, ensure_ascii=False).encode("utf-8")
         try:
             self.transport.sendto(info, addr)
@@ -2882,6 +3027,12 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     hub.stop_event = asyncio.Event()
     hub.pair = load_or_create_pair(args.pair)
     hub.lan_ips = lan_ip_candidates(args.ip)
+    if usb_link:
+        try:
+            hub.usb_ips = usb_link.usb_ip_candidates()
+            hub.lan_ips = list(dict.fromkeys(hub.lan_ips + hub.usb_ips))
+        except Exception:
+            pass
     hub.ip = hub.lan_ips[0] if hub.lan_ips else (args.ip or "127.0.0.1")
     cert_path, key_path = ensure_cert(hub.ip, hub.lan_ips)
     ssl_ctx = make_ssl_context(cert_path, key_path)
@@ -2906,6 +3057,10 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     panel_app.router.add_get("/qr.png", panel_qr)
     panel_app.router.add_get("/api/status", panel_status)
     panel_app.router.add_post("/api/shutdown", panel_shutdown)
+    panel_app.router.add_get("/api/usb/status", panel_usb_status)
+    panel_app.router.add_post("/api/usb/reverse", panel_usb_reverse)
+    panel_app.router.add_post("/api/usb/reverse/remove", panel_usb_reverse_remove)
+    panel_app.router.add_post("/api/usb/link", panel_usb_link)
 
     ok_https = await start_https(https_app, hub, args.port, ssl_ctx)
     ok_panel = await start_panel(panel_app, hub, args.panel_port)
@@ -2931,7 +3086,8 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     if tele_msg:
         out(f"  车辆仪表   : {tele_msg}")
     out("-" * 62)
-    out("  1. 手机和电脑连接同一个 Wi-Fi")
+    out("  1. 手机和电脑连接同一个 Wi-Fi；也可只用一根 USB 数据线：")
+    out("     手机开「USB 网络共享」，或点电脑端面板「USB 数据线」用内置 adb 一键直连")
     out("  2. 手机上打开 Crystal Wheel App：会自动搜到本电脑，输入配对码即可")
     out("     首次配对后自动记住，以后打开 App 直接进入驾驶界面")
     out("  3. 配对码已固定保存，重启本程序后手机不用重新配对")
@@ -2949,12 +3105,19 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     wd = asyncio.create_task(watchdog(hub))
     gl = asyncio.create_task(gear_loop(hub))
     tl = asyncio.create_task(telemetry_loop(hub))
+    uw = asyncio.create_task(usb_watch_loop(hub))
     try:
         await hub.stop_event.wait()
     finally:
         wd.cancel()
         gl.cancel()
         tl.cancel()
+        uw.cancel()
+        if usb_link and getattr(hub, "usb_link", "") == "adb":
+            try:
+                usb_link.adb_reverse_remove(hub.https_port)
+            except Exception:
+                pass
         try:
             hub.telemetry.close()
         except Exception:

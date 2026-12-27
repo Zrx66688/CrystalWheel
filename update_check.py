@@ -27,8 +27,8 @@ APK_NAME = "CrystalWheel.apk"
 # 本程序构建时的基线（随 exe 一起打包，原地迭代更新附件时由发布脚本同步维护）
 BASELINE = {
     "tag": "v2.0.2",
-    "apk_digest": "sha256:351f58a0cfd3a64e94884a3caa706e3d749639851d07e3a60bac84c070a532d1",
-    "apk_size": 115560,
+    "apk_digest": "sha256:e886a21e05ddd0acfd3a30788d531330a05810d93db8f6dd62010c1ebc8fd923",
+    "apk_size": 119656,
     "apk_version_code": 14,
     "apk_version_name": "2.0.2",
 }
