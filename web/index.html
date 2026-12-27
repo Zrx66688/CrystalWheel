@@ -37,10 +37,15 @@
     <section class="steer-col">
       <!-- 方向盘正上方四键：由 app.js 按 cfg.wheelKeys 动态渲染，可在「调整按键顺序」里与中央按键拖放互换 -->
       <div class="wheel-keys" id="wheelKeys"></div>
-      <!-- 陀螺仪转向模式：左侧刹车滑块停靠区（与右侧油门同尺寸） -->
+      <!-- 陀螺仪转向模式：左侧刹车滑块停靠区（与右侧油门同尺寸，默认贴左屏幕边缘） -->
       <div class="pedal-dock" id="brakeDock">
-        <div class="gyro-steer-tip" id="gyroSteerTip">陀螺仪转向 · 回正</div>
-        <div class="dock-slot" id="brakeSlot"></div>
+        <div class="dock-inner" id="brakeDockInner">
+          <div class="gyro-steer-tip-row">
+            <div class="gyro-steer-tip" id="gyroSteerTip">陀螺仪转向 · 回正</div>
+            <button type="button" class="dock-cal gyro-cal hidden" id="dockCalBtn" title="以当前姿态校准方向盘">校准</button>
+          </div>
+          <div class="dock-slot" id="brakeSlot"></div>
+        </div>
       </div>
       <div class="wheel-wrap">
         <button type="button" class="turn-btn left" data-btn="lb" data-mode="pulse" aria-label="左转灯" title="左转灯（虚拟手柄 LB）"><span class="turn-ico">◀</span><span class="turn-txt">左转灯</span></button>
@@ -212,7 +217,7 @@
 <!-- 设置面板 -->
 <section id="settingsSheet" class="sheet set-sheet hidden">
   <div class="sheet-head">
-    <div class="sheet-title"><h3>手感设置</h3><span class="sheet-sub">调整即时生效 · 自动保存在本机</span></div>
+    <div class="sheet-title"><h3>手感设置</h3><span class="sheet-sub">调整即时生效 · 自动保存在本机 · 滑轨需横向拖动</span></div>
     <div class="sheet-head-r">
       <button id="tutorialBtn" type="button" class="head-btn">使用教程</button>
       <button class="sheet-close" data-close>关闭</button>
@@ -222,6 +227,27 @@
     <div class="set-col">
     <div class="set-group">
       <div class="set-title">转向</div>
+      <div class="select-row">
+        <label for="steerMode">转向方式</label>
+        <select id="steerMode">
+          <option value="wheel">方向盘</option>
+          <option value="gyro">陀螺仪感应转向</option>
+        </select>
+      </div>
+      <div class="slider-row" id="gyroSteerSensRow">
+        <label><span>陀螺仪转向灵敏度</span><span class="val"><b id="gyroSteerSensVal">1.0</b></span></label>
+        <input type="range" id="gyroSteerSens" min="0.05" max="3" step="0.05" value="1">
+      </div>
+      <div class="slider-row" id="brakePosRow">
+        <label><span>刹车距左边缘</span><span class="val"><b id="brakePosVal">0</b>px</span></label>
+        <input type="range" id="brakePos" min="0" max="100" step="1" value="0">
+      </div>
+      <div class="slider-row" id="thrPosRow">
+        <label><span>油门距右边缘</span><span class="val"><b id="thrPosVal">0</b>px</span></label>
+        <input type="range" id="thrPos" min="0" max="100" step="1" value="0">
+      </div>
+      <button type="button" class="order-btn pedal-pos-btn hidden" id="pedalPosBtn"><span>调整踏板位置</span><b>›</b></button>
+      <button type="button" class="head-btn gyro-cal hidden" id="gyroCalBtn">以当前姿态校准方向盘</button>
       <div class="slider-row">
         <label><span>方向盘总角度</span><span class="val"><b id="lockVal">1080</b>°</span></label>
         <input type="range" id="lock" min="360" max="1800" step="30" value="1080">
@@ -282,17 +308,11 @@
         <label class="check"><span>水平反转</span><input type="checkbox" id="lookFlipX"></label>
         <label class="check"><span>垂直反转</span><input type="checkbox" id="lookFlipY"></label>
       </div>
-      <label class="check"><span>陀螺仪控制视野</span><input type="checkbox" id="gyroLook"></label>
+      <label class="check"><span>陀螺仪控制视野（与陀螺仪转向互斥）</span><input type="checkbox" id="gyroLook"></label>
       <div class="slider-row" id="gyroSensRow">
         <label><span>陀螺仪视野灵敏度</span><span class="val"><b id="gyroSensVal">1.0</b></span></label>
         <input type="range" id="gyroSens" min="0.05" max="3" step="0.05" value="1">
       </div>
-      <label class="check"><span>陀螺仪控制方向盘（与视野互斥）</span><input type="checkbox" id="gyroSteer"></label>
-      <div class="slider-row" id="gyroSteerSensRow">
-        <label><span>陀螺仪转向灵敏度</span><span class="val"><b id="gyroSteerSensVal">1.0</b></span></label>
-        <input type="range" id="gyroSteerSens" min="0.05" max="3" step="0.05" value="1">
-      </div>
-      <button type="button" class="head-btn gyro-cal hidden" id="gyroCalBtn">以当前姿态校准</button>
     </div>
 
     <div class="set-group">
@@ -378,7 +398,7 @@
           <li><b>转向死区 / 曲线 / 可变转向比</b>：死区越小越跟手；曲线 1.00 为线性；可变转向比在 30 km/h 以下保持 1.00×，高速平滑升到设定倍率（同样转角输出更小、更稳），仪表旁实时显示倍率。</li>
           <li><b>踏板曲线</b>：1.00 为线性。</li>
           <li><b>视野灵敏度 / 陀螺仪视野</b>：触控板灵敏度越大拖一点转得越多；开启陀螺仪后倾斜手机即可转视野（与触控板叠加），灵敏度越大同样倾角转得越多，随时点「校准」以当前姿态回正；方向相反时勾选水平 / 垂直反转。</li>
-          <li><b>陀螺仪控制方向盘</b>：与「陀螺仪控制视野」互斥，开启后自动关闭陀螺仪视野；手机往右转方向盘就往右打、往左转就往左打（与检测方向一致），灵敏度可调、随时校准回正。开启后主界面变为<b>左侧刹车、右侧油门</b>（滑块尺寸不变），双手拇指直接控踏板、倾斜手机转向。</li>
+          <li><b>陀螺仪感应转向</b>：在「转向」下拉框选择「陀螺仪感应转向」，与「陀螺仪控制视野」互斥，开启后自动关闭视野；手机往右转方向盘就往右打、往左转就往左打，灵敏度可调、随时点校准回正。开启后主界面变为<b>左侧刹车贴左边缘、右侧油门</b>（滑块尺寸不变），可在设置里用「刹车距左边缘 / 油门距右边缘」滑块，或点「调整踏板位置」回到主界面拖动高亮的踏板分别调节水平位置（正常驾驶不显示调节按钮）。</li>
           <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
           <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
           <li><b>按键映射</b>：设置 → 功能按键，可把每个功能改成任意键盘键（字母 / 数字 / 方向键 / F1–F12 / 小键盘等）；主界面两个空位可自定义名字和按键；也可添加自定义文字按键（点按或按住）。</li>
@@ -447,7 +467,7 @@
     <div class="upd-apk" id="updApk"></div>
   </div>
   <div class="sheet-foot">
-    <span class="foot-tip" id="updVer">当前版本 v1.8</span>
+    <span class="foot-tip" id="updVer">当前版本 v1.9</span>
     <button id="updOpenBtn" type="button" class="primary-btn">打开下载页</button>
     <button class="ghost-btn" data-close>关闭</button>
   </div>
@@ -473,6 +493,12 @@
     <button id="editResetBtn" type="button" class="head-btn">恢复默认</button>
     <button id="editDoneBtn" type="button" class="primary-btn small">完成</button>
   </div>
+</div>
+
+<!-- 主界面踏板水平位置调整模式（仅从设置进入，正常驾驶不显示任何调节按钮） -->
+<div id="pedalEditBar" class="edit-bar hidden">
+  <div class="edit-tip"><b>踏板位置调整</b><span>左右拖动高亮的刹车 / 油门调整水平位置</span></div>
+  <div class="edit-actions"><button id="pedalEditDoneBtn" type="button" class="primary-btn small">完成</button></div>
 </div>
 <div id="optionalTray" class="opt-tray hidden">
   <div class="opt-tray-h">

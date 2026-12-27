@@ -255,8 +255,10 @@ const DEFAULT_CFG = {
   // 视野操控（右上方触控板 + 可选手机陀螺仪）
   lookSens: 1.4, lookBack: 1, lookFlipX: false, lookFlipY: false,
   gyroLook: false, gyroSens: 1.0,
-  // 陀螺仪控制方向盘（与 gyroLook 互斥，开启后 UI 变为左侧刹车、右侧油门）
-  gyroSteer: false, gyroSteerSens: 1.0,
+  // 转向方式：wheel=虚拟方向盘 / gyro=陀螺仪感应转向（与 gyroLook 互斥，左侧刹车、右侧油门）
+  steerMode: 'wheel', gyroSteer: false, gyroSteerSens: 1.0,
+  // 陀螺仪转向下踏板距屏幕边缘的水平距离（px，0=贴边，驾驶时可随时调）
+  brakeX: 0, thrX: 0,
   // 功能按键映射（动作 id → 键盘键 id）、自定义按键、用户新增备选按键、空位名字、方向盘上方与中央按键布局
   keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], candidates: [], slotLabels: ['', ''],
   wheelKeys: WHEEL_KEYS.slice(), actionOrder: ACTION_ORDER_DEFAULT.slice()
@@ -300,8 +302,12 @@ function loadCfg() {
       c.lookFlipY = !!c.lookFlipY;
       c.gyroLook = !!c.gyroLook;
       c.gyroSens = clamp(+c.gyroSens || 1, 0.05, 3);
-      c.gyroSteer = !!c.gyroSteer;
+      // 兼容旧配置里单独的 gyroSteer 开关，统一由 steerMode 表达转向方式
+      c.steerMode = (c.steerMode === 'gyro' || c.gyroSteer === true) ? 'gyro' : 'wheel';
+      c.gyroSteer = c.steerMode === 'gyro';
       c.gyroSteerSens = clamp(+c.gyroSteerSens || 1, 0.05, 3);
+      c.brakeX = clamp(+c.brakeX || 0, 0, 140);
+      c.thrX = clamp(+c.thrX || 0, 0, 140);
       // 两者互斥：同时开启时以陀螺仪转向为准（用户最后一次保存的选择）
       if (c.gyroSteer) c.gyroLook = false;
       if (!HEX_RE.test(c.accent || '')) c.accent = DEFAULT_CFG.accent;
@@ -678,7 +684,7 @@ function screenAngleDeg() {
 function wrapDeg(d) {
   return ((d + 180) % 360 + 360) % 360 - 180;
 }
-// 由设备轴增量求「视觉向右转」yaw 与「视觉向上」pitch（两种模式严格同源，保证方向一致）
+// 由设备轴增量求「视野向右」yaw 与「视野向上」pitch（转向取 -yaw 得到「方向盘向右」）
 function gyroYawPitch(ax, ay) {
   const ang = ((screenAngleDeg() % 360) + 360) % 360;
   if (ang === 90) return { yaw: -ax, pitch: -ay };
@@ -690,7 +696,7 @@ function applyGyroAxes(ax, ay) {
   // ax / ay：相对校准姿态、绕设备 X / Y 轴的右手法则旋转角（度）
   //   +ax：设备顶部朝屏幕外（朝用户）倾；+ay：设备右侧朝下倾
   // 视野语义：手机往右转 → 小球往右；屏幕顶部朝用户倾（低头看地面）→ 小球往下
-  // 转向语义：手机往右转 → 方向盘往右打（yaw 正 = 右转，与视野检测方向严格一致）
+  // 转向语义：手机往右转 → 方向盘往右打（转向取 -yaw，四档屏幕方向统一反号，与视野各自方向正确）
   // 屏幕各旋转角下视觉右/上轴对应的设备轴（Android remapCoordinateSystem 约定）：
   //   0°: 右=+X 上=+Y ｜ 90°: 右=+Y 上=-X ｜ 180°: 右=-X 上=-Y ｜ 270°: 右=-Y 上=+X
   const { yaw, pitch } = gyroYawPitch(ax, ay);
@@ -702,7 +708,7 @@ function applyGyroAxes(ax, ay) {
     send(false);
   } else if (cfg.gyroSteer) {
     const s = clamp(+cfg.gyroSteerSens || 1, 0.05, 3);
-    gyroSteerVal = clamp((yaw / GYRO_STEER_SPAN) * s, -1, 1);
+    gyroSteerVal = clamp((-yaw / GYRO_STEER_SPAN) * s, -1, 1);
     quickSteer();
     updateGyroSteerUI();
   }
@@ -746,6 +752,160 @@ function syncGyroSteerLayout() {
   }
   updateWheelVisual(true);
   updateGyroSteerUI();
+  syncPedalOffsets();
+}
+// 踏板水平可调范围：不超过所在侧栏宽减去踏板自身宽度，随屏幕尺寸自适应
+function pedalOffsetMax() {
+  const stage = document.querySelector('.stage');
+  const col = document.querySelector('.steer-col');
+  const pw = stage ? parseFloat(getComputedStyle(stage).getPropertyValue('--pedal-w')) || 70 : 70;
+  let colW = col ? col.clientWidth : 0;
+  if (colW < 10) {
+    // 启动阶段 #app 尚未显示、宽度为 0：按 .stage 的 grid 规则估算侧栏宽度
+    const w = window.innerWidth;
+    const dashW = clamp(w * 0.4, 300, 440);
+    const gap = clamp(w * 0.012, 8, 14);
+    colW = Math.max(0, (w - dashW - 2 * gap) / 2);
+  }
+  return Math.round(clamp(colW - pw, 24, 140));
+}
+function syncPedalOffsets() {
+  const max = pedalOffsetMax();
+  const bx = Math.round(clamp(+cfg.brakeX || 0, 0, max));
+  const tx = Math.round(clamp(+cfg.thrX || 0, 0, max));
+  cfg.brakeX = bx; cfg.thrX = tx;
+  const root = document.documentElement.style;
+  root.setProperty('--brake-x', bx + 'px');
+  root.setProperty('--thr-x', tx + 'px');
+  const bp = $('brakePos'), tp = $('thrPos');
+  if (bp) { bp.max = String(max); bp.value = String(bx); }
+  if (tp) { tp.max = String(max); tp.value = String(tx); }
+  const bv = $('brakePosVal'), tv = $('thrPosVal');
+  if (bv) bv.textContent = String(bx);
+  if (tv) tv.textContent = String(tx);
+}
+/* 踏板水平位置调整：仅从「设置 → 调整踏板位置」进入，回到主界面高亮踏板并左右拖动 */
+function enterPedalEdit() {
+  if (!cfg.gyroSteer) return;
+  closeSheets();
+  pedalEdit = true;
+  document.body.classList.add('pedal-edit');
+  $('pedalEditBar').classList.remove('hidden');
+  toast('左右拖动高亮的刹车 / 油门调整水平位置');
+}
+function exitPedalEdit() {
+  pedalEdit = false;
+  document.body.classList.remove('pedal-edit');
+  $('pedalEditBar').classList.add('hidden');
+  document.querySelectorAll('.pedal.pos-dragging').forEach((el) => el.classList.remove('pos-dragging'));
+  saveCfg();
+  toast('踏板位置已保存');
+}
+function setupPedalEdit() {
+  let pid = null, el = null, x0 = 0, v0 = 0, dir = '';
+  const onDown = (e) => {
+    if (!pedalEdit || pid !== null || e.button > 0) return;
+    const p = e.target && e.target.closest ? e.target.closest('.pedal') : null;
+    if (!p || (p.id !== 'brake' && p.id !== 'throttle')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pid = e.pointerId; el = p; x0 = e.clientX;
+    dir = p.id === 'brake' ? 'brake' : 'thr';
+    v0 = dir === 'brake' ? (+cfg.brakeX || 0) : (+cfg.thrX || 0);
+    try { p.setPointerCapture(pid); } catch (_) {}
+    p.classList.add('pos-dragging');
+  };
+  const onMove = (e) => {
+    if (e.pointerId !== pid) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const dx = e.clientX - x0;
+    const v = Math.round(clamp(v0 + (dir === 'brake' ? dx : -dx), 0, pedalOffsetMax()));
+    if (dir === 'brake') cfg.brakeX = v; else cfg.thrX = v;
+    syncPedalOffsets();
+    saveCfg();
+  };
+  const onEnd = (e) => {
+    if (e.pointerId !== pid) return;
+    e.stopPropagation();
+    if (el) el.classList.remove('pos-dragging');
+    pid = null; el = null;
+  };
+  document.addEventListener('pointerdown', onDown, true);
+  document.addEventListener('pointermove', onMove, true);
+  document.addEventListener('pointerup', onEnd, true);
+  document.addEventListener('pointercancel', onEnd, true);
+  document.addEventListener('lostpointercapture', onEnd, true);
+}
+/* 设置页滑轨防误触：竖向滑动交给页面滚动，触控仅横向拖动或长按后拖动才解锁；鼠标与键盘保持原样 */
+function setupSafeSliders() {
+  document.querySelectorAll('.set-body .slider-row').forEach((row) => {
+    const input = row.querySelector('input[type=range]');
+    if (!input) return;
+    let pid = null, x0 = 0, y0 = 0, downT = 0, engaged = false, holdX = null;
+    const valueFromX = (x) => {
+      const r = input.getBoundingClientRect();
+      const pad = 10;                                // 约半个滑块手柄宽度
+      const min = +input.min || 0, max = +input.max || 100, step = +input.step || 1;
+      const t = clamp((x - r.left - pad) / Math.max(1, r.width - pad * 2), 0, 1);
+      return clamp(Math.round((min + t * (max - min)) / step) * step, min, max);
+    };
+    const apply = (v) => {
+      if (Math.abs(+input.value - v) < 1e-6) return;
+      input.value = String(v);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    row.addEventListener('pointerdown', (e) => {
+      if (row.classList.contains('off') || e.button > 0) return;
+      const r = input.getBoundingClientRect();
+      if (e.clientY < r.top - 8 || e.clientY > r.bottom + 8) return;   // 标签区域不拦截
+      pid = e.pointerId; x0 = e.clientX; y0 = e.clientY; downT = performance.now();
+      engaged = false; holdX = null;
+      try { row.setPointerCapture(pid); } catch (_) {}
+      if (e.pointerType === 'mouse') {
+        engaged = true;
+        row.classList.add('slider-active');
+        apply(valueFromX(e.clientX));
+      }
+    });
+    row.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== pid) return;
+      const dx = e.clientX - x0, dy = e.clientY - y0;
+      if (!engaged) {
+        // 竖向滚动意图：直接放行，绝不改动数值
+        if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx)) { pid = null; return; }
+        // 长按原地解锁，或明确的横向拖动解锁
+        const hold = performance.now() - downT >= 260 && Math.hypot(dx, dy) < 10;
+        if (!((Math.abs(dx) >= 12 && Math.abs(dx) >= Math.abs(dy) * 1.1) || hold)) return;
+        engaged = true;
+        holdX = hold ? e.clientX : null;
+        row.classList.add('slider-active');
+      }
+      if (holdX !== null) {
+        if (Math.abs(e.clientX - holdX) < 4) return;
+        holdX = null;
+      }
+      e.preventDefault();
+      apply(valueFromX(e.clientX));
+    });
+    const end = (e) => {
+      if (e.pointerId !== pid) return;
+      pid = null; engaged = false; holdX = null;
+      row.classList.remove('slider-active');
+    };
+    row.addEventListener('pointerup', end);
+    row.addEventListener('pointercancel', end);
+    row.addEventListener('lostpointercapture', end);
+  });
+  const body = document.querySelector('.set-body');
+  if (body) {
+    let t = null;
+    body.addEventListener('scroll', () => {
+      body.classList.add('scrolling');
+      clearTimeout(t);
+      t = setTimeout(() => body.classList.remove('scrolling'), 140);
+    }, { passive: true });
+  }
 }
 function onWebOrientation(e) {
   if (!(cfg.gyroLook || cfg.gyroSteer) || nativeGyroSeen || e.beta == null || e.gamma == null) return;
@@ -1114,7 +1274,7 @@ function setupPedal(el, setter) {
     send(true);
   };
   el.addEventListener('pointerdown', (e) => {
-    if (pid !== null) return;
+    if (pedalEdit || pid !== null) return;   // 位置调整模式下踏板不响应上下踩踏
     e.preventDefault();
     pid = e.pointerId;
     try { el.setPointerCapture(pid); } catch (_) {}
@@ -1411,6 +1571,7 @@ function applyResponsiveActions() {
 }
 /* ---------- 主界面按键拖放换位（方向盘上方 + 中央网格 + 右上角备选按键池） ---------- */
 let layoutEdit = false;
+let pedalEdit = false;          // 仅从设置进入的踏板水平位置调整模式
 let armedCandidate = null;      // 点选备选按键后待放入的 id
 let pendingCandKey = null;      // 新增备选按键时选中的键盘键
 let drag = null;                // { src, candId, srcEl, ghost, target, startX, startY, moved, pid }
@@ -2186,10 +2347,14 @@ function syncSettingsUI() {
   $('gyroSens').value = cfg.gyroSens;
   $('gyroSensVal').textContent = (+cfg.gyroSens).toFixed(2).replace(/0$/, '');
   $('gyroSensRow').classList.toggle('off', !cfg.gyroLook);
-  $('gyroSteer').checked = !!cfg.gyroSteer;
+  $('steerMode').value = cfg.steerMode === 'gyro' ? 'gyro' : 'wheel';
   $('gyroSteerSens').value = cfg.gyroSteerSens;
   $('gyroSteerSensVal').textContent = (+cfg.gyroSteerSens).toFixed(2).replace(/0$/, '');
   $('gyroSteerSensRow').classList.toggle('off', !cfg.gyroSteer);
+  $('brakePosRow').classList.toggle('off', !cfg.gyroSteer);
+  $('thrPosRow').classList.toggle('off', !cfg.gyroSteer);
+  const ppb = $('pedalPosBtn');
+  if (ppb) ppb.classList.toggle('hidden', !cfg.gyroSteer);
   syncGyroCalBtns();
   syncGyroSteerLayout();
   const ap = $('accentPick'), ap2 = $('accent2Pick');
@@ -2274,7 +2439,7 @@ async function checkUpdates() {
     if (detail) detail.textContent = d.detail || '';
     if (apk) apk.textContent = d.apk_hint || '';
     if (ver) {
-      ver.textContent = '当前版本 ' + (d.local_tag || 'v1.8');
+      ver.textContent = '当前版本 ' + (d.local_tag || 'v1.9');
       ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';
     }
   } catch (e) {
@@ -2392,33 +2557,48 @@ function bindSettings() {
     syncSettingsUI();
   });
 
-  // 陀螺仪视野 / 陀螺仪转向（互斥，全局设置，不随预设重置）
+  // 陀螺仪视野 / 陀螺仪感应转向（互斥，全局设置，不随预设重置）
   $('gyroLook').addEventListener('change', (e) => {
     cfg.gyroLook = e.target.checked;
-    if (cfg.gyroLook) cfg.gyroSteer = false;
+    if (cfg.gyroLook) { cfg.steerMode = 'wheel'; cfg.gyroSteer = false; }
     saveCfg();
     syncGyroLook();
     syncSettingsUI();
-    toast(cfg.gyroLook ? '已开启陀螺仪视野（已关闭陀螺仪转向）' : '已关闭陀螺仪视野');
+    toast(cfg.gyroLook ? '已开启陀螺仪视野（已关闭陀螺仪感应转向）' : '已关闭陀螺仪视野');
   });
   $('gyroSens').addEventListener('input', (e) => {
     cfg.gyroSens = +e.target.value;
     saveCfg();
     syncSettingsUI();
   });
-  $('gyroSteer').addEventListener('change', (e) => {
-    cfg.gyroSteer = e.target.checked;
+  $('steerMode').addEventListener('change', (e) => {
+    cfg.steerMode = e.target.value === 'gyro' ? 'gyro' : 'wheel';
+    cfg.gyroSteer = cfg.steerMode === 'gyro';
     if (cfg.gyroSteer) cfg.gyroLook = false;
     saveCfg();
     syncGyroLook();
     syncSettingsUI();
-    toast(cfg.gyroSteer ? '已开启陀螺仪转向（已关闭陀螺仪视野）· 请点校准回正' : '已关闭陀螺仪转向');
+    toast(cfg.gyroSteer ? '已切换陀螺仪感应转向（已关闭陀螺仪视野）· 请点校准回正' : '已切换虚拟方向盘转向');
   });
   $('gyroSteerSens').addEventListener('input', (e) => {
     cfg.gyroSteerSens = +e.target.value;
     saveCfg();
     syncSettingsUI();
   });
+  $('brakePos').addEventListener('input', (e) => {
+    cfg.brakeX = +e.target.value;
+    saveCfg();
+    syncPedalOffsets();
+  });
+  $('thrPos').addEventListener('input', (e) => {
+    cfg.thrX = +e.target.value;
+    saveCfg();
+    syncPedalOffsets();
+  });
+  const pedalPosBtn = $('pedalPosBtn');
+  if (pedalPosBtn) pedalPosBtn.addEventListener('click', enterPedalEdit);
+  const pedalEditDone = $('pedalEditDoneBtn');
+  if (pedalEditDone) pedalEditDone.addEventListener('click', exitPedalEdit);
   document.querySelectorAll('.gyro-cal').forEach((b) => {
     b.addEventListener('click', calibrateGyro);
   });
@@ -2500,6 +2680,7 @@ function bindSettings() {
 /* ================= 进入应用 ================= */
 function enterApp() {
   $('app').classList.remove('hidden');
+  syncPedalOffsets();
   connect();
   running = true;
   syncGyroLook();
@@ -2522,10 +2703,12 @@ function boot() {
   buildPresets();
   buildThemes();
   bindSettings();
+  setupSafeSliders();
   setupWheel();
   setupLook();
   setupPedal($('brake'), (v) => { brake = v; });
   setupPedal($('throttle'), (v) => { throttle = v; });
+  setupPedalEdit();
   setupGear();
   setupActions();
   syncSettingsUI();
@@ -2540,6 +2723,7 @@ function boot() {
 
 let resizeTimer = null;
 window.addEventListener('resize', () => {
+  syncPedalOffsets();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(applyResponsiveActions, 60);
 });

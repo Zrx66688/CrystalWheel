@@ -132,10 +132,11 @@ button{font-family:inherit}
 .stage{
   flex:1;min-height:0;
   --pedal-w:clamp(56px,10.6vw,92px);
+  --edge-pad:clamp(10px,2vw,20px);
   display:grid;
   grid-template-columns:minmax(0,1fr) clamp(300px,40vw,440px) minmax(0,1fr);
   gap:clamp(8px,1.2vw,14px);
-  padding:2px clamp(10px,2vw,20px) clamp(8px,1.8vh,14px);
+  padding:2px var(--edge-pad) clamp(8px,1.8vh,14px);
 }
 
 /* ---------- 左下：虚拟方向盘 ---------- */
@@ -198,23 +199,51 @@ button{font-family:inherit}
 .w-mark{fill:var(--pink)}
 .w-hub{fill:var(--pink)}
 
-/* 陀螺仪转向模式：左侧刹车、右侧油门（滑块尺寸与原来完全一致） */
+/* 陀螺仪转向模式：左侧刹车贴左屏幕边缘、右侧油门贴右边缘（滑块尺寸与原来完全一致） */
 .pedal-dock{
   display:none;flex:1;min-height:0;width:100%;
-  flex-direction:column;align-items:center;justify-content:flex-end;
-  gap:clamp(4px,.8vh,8px);
+  flex-direction:column;align-items:flex-start;justify-content:flex-end;
 }
+.dock-inner{
+  display:flex;flex-direction:column;align-items:flex-start;
+  gap:clamp(4px,.8vh,8px);
+  transform:translateX(var(--brake-x,0px));
+}
+.gyro-steer-tip-row{display:flex;align-items:center;gap:clamp(4px,.6vw,7px);white-space:nowrap}
 .gyro-steer-tip{font-size:clamp(9px,1.5vh,11px);color:var(--pink);letter-spacing:.06em;white-space:nowrap}
+.dock-cal{
+  background:rgb(var(--pink-rgb) / .1);border:1px solid rgb(var(--pink-rgb) / .4);
+  color:var(--pink);border-radius:6px;padding:1px 6px;font-size:clamp(9px,1.4vh,10.5px);
+  line-height:1.4;cursor:pointer;white-space:nowrap;
+}
 .dock-slot{
   width:var(--pedal-w);height:clamp(144px,52vh,230px);
   display:flex;align-items:flex-end;
 }
 .dock-slot .pedal{height:100%;max-height:none}
+body.gyro-steer .stage{padding-left:0;padding-right:0}
+body.gyro-steer .steer-col{align-items:stretch}
+body.gyro-steer .wheel-keys{margin-left:var(--edge-pad)}
 body.gyro-steer .wheel-wrap{display:none}
 body.gyro-steer .pedal-dock{display:flex}
 body.gyro-steer .look{display:none}
 body.gyro-steer .pedals{grid-template-areas:"cc gear" ". thr";grid-template-rows:auto minmax(0,1fr)}
+body.gyro-steer .pedals .pedal.throttle{transform:translateX(calc(-1 * var(--thr-x,0px)))}
 body.gyro-steer .pedals .pedal{height:clamp(144px,52vh,230px);max-height:none}
+/* 踏板水平位置仅在「设置 → 调整踏板位置」模式可拖动；正常驾驶不显示任何调节按钮 */
+body.pedal-edit .topbar{opacity:.18;pointer-events:none}
+body.pedal-edit #toast{top:52px;bottom:auto;font-size:11px;padding:6px 12px}
+body.pedal-edit .look{opacity:.18;pointer-events:none}
+body.pedal-edit .pedal{
+  border-style:dashed;border-color:rgb(var(--pink-rgb) / .7);
+  box-shadow:0 0 16px rgb(var(--pink-rgb) / .32),inset 0 0 0 1px rgb(var(--pink-rgb) / .25);
+  cursor:ew-resize;touch-action:none;
+  transition:transform .1s, box-shadow .1s, border-color .1s;
+}
+body.pedal-edit .pedal.pos-dragging{
+  border-style:solid;border-color:var(--pink);
+  box-shadow:0 0 24px rgb(var(--pink-rgb) / .6),inset 0 0 0 1px rgb(var(--pink-rgb) / .5);
+}
 @media (max-height:400px){
   .dock-slot,body.gyro-steer .pedals .pedal{height:clamp(108px,44vh,160px)}
 }
@@ -677,8 +706,34 @@ body.gyro-steer .pedals .pedal{height:clamp(144px,52vh,230px);max-height:none}
 
 .slider-row{margin-bottom:5px}
 .slider-row:last-child{margin-bottom:0}
-#varMaxRow.off,#gyroSensRow.off{opacity:.4;pointer-events:none}
+#varMaxRow.off,#gyroSensRow.off,#gyroSteerSensRow.off,#brakePosRow.off,#thrPosRow.off{opacity:.4;pointer-events:none}
+.select-row{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.select-row label{flex:none;font-size:13px;color:var(--text2);font-weight:600}
+.select-row select{
+  flex:1;min-width:0;appearance:none;-webkit-appearance:none;
+  background:var(--s0) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23ffa1d6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center;
+  border:1px solid var(--line2);border-radius:9px;color:var(--text2);
+  font-family:inherit;font-size:12.5px;font-weight:700;padding:6px 28px 6px 10px;cursor:pointer;outline:none;
+}
+.select-row select:focus{border-color:rgb(var(--pink-rgb) / .6)}
+.select-row select option{background:var(--s0);color:var(--text2)}
 #gyroCalBtn{margin-top:4px;font-size:11px;padding:4px 10px}
+.pedal-pos-btn{margin:5px 0 4px;padding:6px 10px;font-size:12px}
+/* 滑轨防误触：竖向手势交给设置页滚动，仅横向拖动或鼠标点击才改变数值 */
+.set-body .slider-row{touch-action:pan-y;border-radius:8px}
+.set-body .slider-row input[type=range]{pointer-events:none}
+.set-body .slider-row.slider-active{background:rgb(var(--pink-rgb) / .08)}
+.set-body .slider-row.slider-active input[type=range]::-webkit-slider-thumb{
+  box-shadow:0 0 16px rgb(var(--pink-rgb) / .9),0 0 0 4px rgb(var(--pink-rgb) / .25);
+}
+/* 惯性滚动期间临时屏蔽开关 / 分段 / 色块点击，避免滑动误触 */
+.set-body.scrolling .check input,
+.set-body.scrolling .seg button,
+.set-body.scrolling .swatch,
+.set-body.scrolling .color-pick input,
+.set-body.scrolling select,
+.set-body.scrolling .order-btn,
+.set-body.scrolling .head-btn{pointer-events:none}
 .slider-row label{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;color:var(--text2);margin-bottom:2px;font-weight:600}
 .slider-row .val{
   flex:none;display:inline-flex;align-items:baseline;justify-content:center;gap:1px;
