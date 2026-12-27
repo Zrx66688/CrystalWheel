@@ -672,13 +672,15 @@ function setupLook() {
 const GYRO_YAW_SPAN = 28;      // 度：视野水平满偏基准角度（越小越灵敏）
 const GYRO_PITCH_SPAN = 22;    // 度：视野垂直满偏基准角度
 const GYRO_STEER_SPAN = 30;    // 度：方向盘满舵基准角度（灵敏度 1.0 时右转 30° 打满）
-const GYRO_SMOOTH_TAU = 110;   // ms：低通时间常数，滤掉手抖与传感器高频噪声，保留手动转向跟随
-const GYRO_DEAD_DEG = 0.9;     // 度：回正死区，避免松手时方向盘在 0° 附近来回抖
+const GYRO_SMOOTH_TAU = 90;    // ms：低通时间常数，滤掉手抖与传感器高频噪声，保留手动转向跟随
+const GYRO_DEAD_ENTER = 1.4;   // 度：进入转向的最小水平转角（角度域，与灵敏度无关）
+const GYRO_DEAD_EXIT = 0.45;   // 度：回零迟滞阈值，避免死区边界反复进出
 let gyroActive = false;
 let nativeGyroSeen = false;    // 收到原生旋转矢量数据后忽略 Web deviceorientation，避免双源
 let gyroWebBase = null;        // Web 事件的姿态基准 {beta, gamma}
 let gyroWebListener = null;
 let gyroSmoothYaw = 0, gyroSmoothPitch = 0;
+let gyroSmoothSteerDeg = 0, gyroSteerActive = false, gyroSteerOutDeg = 0;
 let gyroLastAt = 0;
 let gyroSuppressUntil = 0;     // 方向翻转 / 校准后的短暂冻结窗口，防止瞬间跳变
 let gyroScreenAngle = null;    // 上次记录的屏幕方向角
@@ -698,38 +700,44 @@ function gyroYawPitch(ax, ay) {
   if (ang === 180) return { yaw: -ay, pitch: ax };
   return { yaw: ay, pitch: -ax };
 }
-function applyDeadzone(v, dead) {
-  const a = Math.abs(v);
-  if (a <= dead) return 0;
-  return Math.sign(v) * (a - dead) / (1 - dead);
-}
-function applyGyroAxes(ax, ay) {
-  // ax / ay：相对校准姿态、绕设备 X / Y 轴的右手法则旋转角（度）
-  //   +ax：设备顶部朝屏幕外（朝用户）倾；+ay：设备右侧朝下倾
-  // 视野语义：手机往右转 → 小球往右；屏幕顶部朝用户倾（低头看地面）→ 小球往下
-  // 转向语义：手机往右转 → 方向盘往右打（转向取 -yaw，四档屏幕方向统一反号，与视野各自方向正确）
-  // 屏幕各旋转角下视觉右/上轴对应的设备轴（Android remapCoordinateSystem 约定）：
-  //   0°: 右=+X 上=+Y ｜ 90°: 右=+Y 上=-X ｜ 180°: 右=-X 上=-Y ｜ 270°: 右=-Y 上=+X
+function applyGyroAxes(ax, ay, worldYaw) {
+  // ax / ay：相对校准姿态、绕设备 X / Y 轴的右手法则旋转角（度），用于视野俯仰 / 偏航
+  // worldYaw：新版 APK 提供的「相对校准的世界水平转角」（俯视顺时针/手机往右转为正），
+  //   与屏幕方向 0°/90°/180°/270° 完全无关，杜绝手机倒置翻转时陀螺仪方向反号。
+  //   旧 APK 未传第三参数时回退到 -yaw（与屏幕方向映射一致）。
   const now = performance.now();
   if (now < gyroSuppressUntil) return;
   const dt = gyroLastAt ? clamp(now - gyroLastAt, 1, 100) : 16;
   gyroLastAt = now;
   const alpha = 1 - Math.exp(-dt / GYRO_SMOOTH_TAU);
-  const { yaw, pitch } = gyroYawPitch(ax, ay);
-  // 一阶低通平滑：滤掉高频噪声与手抖，时间常数 110ms，主动转向几乎无延迟
-  gyroSmoothYaw += (yaw - gyroSmoothYaw) * alpha;
-  gyroSmoothPitch += (pitch - gyroSmoothPitch) * alpha;
   if (cfg.gyroLook) {
+    const { yaw, pitch } = gyroYawPitch(ax, ay);
+    // 一阶低通平滑：滤掉高频噪声与手抖，时间常数 90ms，主动转向几乎无延迟
+    gyroSmoothYaw += (yaw - gyroSmoothYaw) * alpha;
+    gyroSmoothPitch += (pitch - gyroSmoothPitch) * alpha;
     const s = clamp(+cfg.gyroSens || 1, 0.05, 3);
     gyroLookX = clamp((gyroSmoothYaw / GYRO_YAW_SPAN) * s, -1, 1);
     gyroLookY = clamp((gyroSmoothPitch / GYRO_PITCH_SPAN) * s, -1, 1);
     updateLookKnob(false);
     send(false);
   } else if (cfg.gyroSteer) {
+    const steerDeg = (typeof worldYaw === 'number' && isFinite(worldYaw))
+      ? worldYaw : -gyroYawPitch(ax, ay).yaw;
+    gyroSmoothSteerDeg += (steerDeg - gyroSmoothSteerDeg) * alpha;
+    // 角度域迟滞死区（与灵敏度无关，进入/退出两侧连续，不会在边界反复进出）
+    const a = Math.abs(gyroSmoothSteerDeg);
+    const sgn = gyroSmoothSteerDeg < 0 ? -1 : 1;
+    if (gyroSteerActive) {
+      if (a <= GYRO_DEAD_EXIT) { gyroSteerActive = false; gyroSteerOutDeg = 0; }
+      else gyroSteerOutDeg = gyroSmoothSteerDeg - sgn * GYRO_DEAD_EXIT;
+    } else if (a >= GYRO_DEAD_ENTER) {
+      gyroSteerActive = true;
+      gyroSteerOutDeg = gyroSmoothSteerDeg - sgn * GYRO_DEAD_ENTER;
+    } else {
+      gyroSteerOutDeg = 0;
+    }
     const s = clamp(+cfg.gyroSteerSens || 1, 0.05, 3);
-    const raw = clamp((-gyroSmoothYaw / GYRO_STEER_SPAN) * s, -1, 1);
-    const dead = clamp(GYRO_DEAD_DEG * s / GYRO_STEER_SPAN, 0.004, 0.06);
-    gyroSteerVal = applyDeadzone(raw, dead);
+    gyroSteerVal = clamp((gyroSteerOutDeg / GYRO_STEER_SPAN) * s, -1, 1);
     quickSteer();
     updateGyroSteerUI();
   }
@@ -741,8 +749,11 @@ function onGyroScreenChange() {
   if (ang === gyroScreenAngle) return;
   gyroScreenAngle = ang;
   if (!gyroActive || !(cfg.gyroLook || cfg.gyroSteer)) return;
-  gyroSuppressUntil = performance.now() + 350;
+  gyroSuppressUntil = performance.now() + 400;
   gyroSmoothYaw = gyroSmoothPitch = 0;
+  gyroSmoothSteerDeg = 0;
+  gyroSteerActive = false;
+  gyroSteerOutDeg = 0;
   gyroLastAt = 0;
   gyroWebBase = null;
   gyroLookX = gyroLookY = 0;
@@ -973,8 +984,11 @@ function syncGyroCalBtns() {
 function calibrateGyro() {
   gyroWebBase = null;
   gyroSmoothYaw = gyroSmoothPitch = 0;
+  gyroSmoothSteerDeg = 0;
+  gyroSteerActive = false;
+  gyroSteerOutDeg = 0;
   gyroLastAt = 0;
-  gyroSuppressUntil = performance.now() + 180;
+  gyroSuppressUntil = performance.now() + 260;
   gyroScreenAngle = screenAngleDeg();
   gyroLookX = gyroLookY = 0;
   gyroSteerVal = 0;
@@ -1001,7 +1015,12 @@ function syncGyroLook() {
       updateLookKnob(true);
       send(true);
     }
-    if (!cfg.gyroSteer) gyroSteerVal = 0;
+    if (!cfg.gyroSteer) {
+      gyroSteerVal = 0;
+      gyroSmoothSteerDeg = 0;
+      gyroSteerActive = false;
+      gyroSteerOutDeg = 0;
+    }
     syncGyroSteerLayout();
     syncGyroOrientationLock();
     return;
@@ -1011,8 +1030,11 @@ function syncGyroLook() {
     nativeGyroSeen = false;
     gyroWebBase = null;
     gyroSmoothYaw = gyroSmoothPitch = 0;
+    gyroSmoothSteerDeg = 0;
+    gyroSteerActive = false;
+    gyroSteerOutDeg = 0;
     gyroLastAt = 0;
-    gyroSuppressUntil = performance.now() + 180;
+    gyroSuppressUntil = performance.now() + 260;
     gyroScreenAngle = screenAngleDeg();
     gyroLookX = gyroLookY = 0;
     gyroSteerVal = 0;
@@ -1025,6 +1047,9 @@ function syncGyroLook() {
     gyroLookX = gyroLookY = 0;
     gyroSteerVal = 0;
     gyroSmoothYaw = gyroSmoothPitch = 0;
+    gyroSmoothSteerDeg = 0;
+    gyroSteerActive = false;
+    gyroSteerOutDeg = 0;
     gyroLastAt = 0;
     if (gyroWebListener) {
       window.removeEventListener('deviceorientation', gyroWebListener, true);
@@ -1037,11 +1062,11 @@ function syncGyroLook() {
   updateLookKnob(true);
   send(true);
 }
-// APK 原生旋转矢量传感器回调（稳定、不受磁力计干扰）
-window.__pwNatOrient = (ax, ay) => {
+// APK 原生旋转矢量传感器回调（ax, ay 为设备轴相对角；worldYaw 为新版 APK 提供的世界水平转角）
+window.__pwNatOrient = (ax, ay, worldYaw) => {
   if (!(cfg.gyroLook || cfg.gyroSteer) || !gyroActive) return;
   nativeGyroSeen = true;
-  applyGyroAxes(ax, ay);
+  applyGyroAxes(ax, ay, worldYaw);
 };
 if (screen.orientation && typeof screen.orientation.addEventListener === 'function') {
   screen.orientation.addEventListener('change', onGyroScreenChange);

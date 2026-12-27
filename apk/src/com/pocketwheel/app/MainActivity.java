@@ -387,6 +387,7 @@ public class MainActivity extends Activity {
                         float steerDeg;
                         float tiltDeg;
                         float axDeg, ayDeg;
+                        float worldYawDeg;
                         synchronized (qLock) {
                             if (!haveCal) {
                                 qCal[0] = qw; qCal[1] = qx; qCal[2] = qy; qCal[3] = qz;
@@ -408,11 +409,21 @@ public class MainActivity extends Activity {
                             // 绕设备 X / Y 轴的相对姿态角（度），供页面端按屏幕方向换算为视野俯仰 / 偏航
                             axDeg = (float) Math.toDegrees(2.0 * Math.atan2(rx, rw));
                             ayDeg = (float) Math.toDegrees(2.0 * Math.atan2(ry, rw));
+                            // 相对校准姿态的「世界水平转角」：绕世界竖直轴俯视顺时针（手机往右转）为正，
+                            // 与屏幕方向 0°/90°/180°/270° 完全无关，彻底避免横屏翻转导致转向反号
+                            float yawNow = (float) Math.toDegrees(Math.atan2(
+                                    2.0f * (qw * qz + qx * qy),
+                                    1.0f - 2.0f * (qy * qy + qz * qz)));
+                            float cw0 = qCal[0], cx0 = qCal[1], cy0 = qCal[2], cz0 = qCal[3];
+                            float yawCal = (float) Math.toDegrees(Math.atan2(
+                                    2.0f * (cw0 * cz0 + cx0 * cy0),
+                                    1.0f - 2.0f * (cy0 * cy0 + cz0 * cz0)));
+                            worldYawDeg = -wrap180(yawNow - yawCal);
                         }
                         w.evaluateJavascript(String.format(Locale.US,
                                 "window.__pwNatSteer&&window.__pwNatSteer(%.2f,%.2f);" +
-                                "window.__pwNatOrient&&window.__pwNatOrient(%.2f,%.2f)",
-                                steerDeg, tiltDeg, axDeg, ayDeg), null);
+                                "window.__pwNatOrient&&window.__pwNatOrient(%.2f,%.2f,%.2f)",
+                                steerDeg, tiltDeg, axDeg, ayDeg, worldYawDeg), null);
                     } catch (Exception ignored) {
                     }
                 }
@@ -434,6 +445,12 @@ public class MainActivity extends Activity {
             }
         }
         sensorRegistered = false;
+    }
+
+    private static float wrap180(float d) {
+        float r = (d + 180f) % 360f;
+        if (r < 0) r += 360f;
+        return r - 180f;
     }
 
     /** 回正校准：把当前姿态设为 0°，之后相对它计算转角。 */
@@ -477,14 +494,20 @@ public class MainActivity extends Activity {
             calibrateNativeSensor();
         }
 
-        /** 陀螺仪转向时锁定当前屏幕方向，避免倾斜转向触发系统横屏 0°/180° 自动翻转导致转向瞬间反号 */
+        /** 陀螺仪转向时固定当前横屏朝向，避免倾斜转向触发系统 0°/180° 自动翻转 */
         @JavascriptInterface
         public void lockOrientation(final boolean lock) {
             runOnUiThread(() -> {
                 try {
-                    setRequestedOrientation(lock
-                            ? ActivityInfo.SCREEN_ORIENTATION_LOCKED
-                            : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                    if (lock) {
+                        // 显式固定正向/反向横屏，比 SCREEN_ORIENTATION_LOCKED 在部分国产 ROM 上更可靠
+                        int rot = getWindowManager().getDefaultDisplay().getRotation();
+                        setRequestedOrientation((rot >= 2)
+                                ? ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                                : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                    } else {
+                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                    }
                 } catch (Exception ignored) {
                 }
             });
