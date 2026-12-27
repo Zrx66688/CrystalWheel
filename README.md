@@ -23,11 +23,15 @@
 ## 环境要求
 
 - Windows 10 / 11
-- [ViGEmBus 驱动](https://github.com/ViGEm/ViGEmBus)（虚拟 Xbox 360 手柄必需）
-- Python 3.10+
+- [ViGEmBus 驱动](https://github.com/ViGEm/ViGEmBus/releases)（虚拟 Xbox 360 手柄必需；未安装时程序会弹窗提示下载，安装后重启本程序）
 - 手机与电脑在同一局域网
+- 仅从源码自行运行才需要 Python 3.10+；直接运行 Release 附带的 `CrystalWheel.exe` 无需安装 Python
 
 ## 快速开始
+
+**普通用户（推荐）**：从 GitHub Releases 下载 `CrystalWheel.exe` 与 `CrystalWheel.apk`，双击 exe 即可运行（无需安装 Python、无需解压依赖）。
+
+**从源码运行**：
 
 ```bash
 pip install -r requirements.txt
@@ -36,8 +40,8 @@ python server.py
 
 启动后电脑端会显示配对码与二维码。手机有两种用法：
 
-1. **浏览器直接打开**：访问面板显示的 `https://<电脑局域网IP>:8443/?p=<配对码>`（自签名证书需点「继续访问」）。
-2. **安装 Android App**：用 `apk/` 下的源码构建 `CrystalWheel.apk`（仅负责配对，驾驶页仍由电脑端实时下发）。
+1. **安装 Android App**：直接安装 Release 附带的 `CrystalWheel.apk`（仅负责配对与陀螺仪/锁屏，驾驶页仍由电脑端实时下发）。
+2. **浏览器直接打开**：访问面板显示的 `https://<电脑局域网IP>:8443/?p=<配对码>`（自签名证书需点「继续访问」）。
 
 首次使用建议：**先启动本程序，再启动欧卡2**，让虚拟手柄在游戏启动前就位；也可直接点桌面端「▶ 启动欧卡2」（`Alt+E`）自动识别目录并启动。仪表遥测插件 `scs-telemetry.dll` 会由程序自动安装到游戏 `bin/win_x64/plugins/`，首次需重启一次游戏（若通过「启动欧卡2」进入，则启动前已自动装好，无需再重启）。
 

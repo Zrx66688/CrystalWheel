@@ -44,12 +44,12 @@
             <div class="gyro-steer-tip" id="gyroSteerTip">陀螺仪转向 · 回正</div>
             <button type="button" class="dock-cal gyro-cal hidden" id="dockCalBtn" title="以当前姿态校准方向盘">校准</button>
           </div>
-          <button type="button" class="turn-btn gyro-turn left" data-btn="lb" data-mode="pulse" aria-label="左转灯" title="左转灯（虚拟手柄 LB）"><span class="turn-ico">◀</span><span class="turn-txt">左转灯</span></button>
+          <button type="button" class="turn-btn gyro-turn left" data-btn="lb" data-mode="pulse" aria-label="左转灯" title="左转灯"><span class="turn-ico">◀</span><span class="turn-txt">左转灯</span></button>
           <div class="dock-slot" id="brakeSlot"></div>
         </div>
       </div>
       <div class="wheel-wrap">
-        <button type="button" class="turn-btn left" data-btn="lb" data-mode="pulse" aria-label="左转灯" title="左转灯（虚拟手柄 LB）"><span class="turn-ico">◀</span><span class="turn-txt">左转灯</span></button>
+        <button type="button" class="turn-btn left" data-btn="lb" data-mode="pulse" aria-label="左转灯" title="左转灯"><span class="turn-ico">◀</span><span class="turn-txt">左转灯</span></button>
         <div class="wheel" id="wheel" aria-label="虚拟方向盘">
         <svg class="wheel-svg" viewBox="0 0 240 240">
           <defs>
@@ -92,7 +92,7 @@
           </g>
         </svg>
         </div>
-        <button type="button" class="turn-btn right" data-btn="rb" data-mode="pulse" aria-label="右转灯" title="右转灯（虚拟手柄 RB）"><span class="turn-ico">▶</span><span class="turn-txt">右转灯</span></button>
+        <button type="button" class="turn-btn right" data-btn="rb" data-mode="pulse" aria-label="右转灯" title="右转灯"><span class="turn-ico">▶</span><span class="turn-txt">右转灯</span></button>
       </div>
     </section>
 
@@ -190,7 +190,7 @@
       </div>
 
       <div class="gyro-turn-slot right">
-        <button type="button" class="turn-btn gyro-turn right" data-btn="rb" data-mode="pulse" aria-label="右转灯" title="右转灯（虚拟手柄 RB）"><span class="turn-ico">▶</span><span class="turn-txt">右转灯</span></button>
+        <button type="button" class="turn-btn gyro-turn right" data-btn="rb" data-mode="pulse" aria-label="右转灯" title="右转灯"><span class="turn-ico">▶</span><span class="turn-txt">右转灯</span></button>
       </div>
 
       <div class="pedal throttle" id="throttle">
@@ -391,7 +391,7 @@
           <li><b>视野</b>：刹车与油门上方的触控板，按住往哪拖视线就往哪转（右摇杆绝对视角），松手按设定速度平滑回正。</li>
           <li><b>仪表盘</b>：中央显示时速、转速、定速巡航、限速、油量续航；超过限速时时速表周围亮起红色呼吸光晕；欧卡2 不提供车道保持数据。</li>
           <li><b>按键状态同步</b>：双闪、左右转向灯、手刹、爆闪灯、ACC 巡航、大灯与雨刷会随游戏内实际状态高亮；大灯区分「示宽 / 近光 / 远光」，雨刷区分「间歇 / 慢 / 中 / 快」，不同档位用不同高亮与角标显示；喇叭、视角、闪远光、车道保持等游戏不提供状态的功能仅在按住时点亮。</li>
-          <li><b>转向灯</b>：方向盘左侧「左转灯」（LB）/ 右侧「右转灯」（RB）；陀螺仪感应转向下改为左侧刹车上方的「左转灯」与右侧油门上方的「右转灯」。</li>
+          <li><b>转向灯</b>：方向盘左侧「左转灯」（LB）/ 右侧「右转灯」（RB）；陀螺仪感应转向下改为左侧刹车上方的「左转灯」与右侧油门上方的「右转灯」。默认对应手柄 LB / RB，可在设置 → 功能按键里改成任意键盘按键。</li>
           <li><b>方向盘上方快捷键</b>：与右侧「视野」对称的 2×2 四键，默认大灯 L、车道保持 Num0、喇叭 H（按住）、视角 9；可在「调整按键顺序」里与中央按键拖放互换。</li>
           <li><b>功能按键</b>：中央仪表下方两行，默认双闪、雨刷、手刹、短亮远光、爆闪灯、ACC 巡航，以及最后两格「空位」（可自定义名字和键盘按键）；另有挂车连接 T、交互 Enter、点火熄火 E、世界地图 M 等备选按键，可在换位模式拖入界面。</li>
         </ul>

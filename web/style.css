@@ -713,16 +713,16 @@ body.pedal-edit .pedal.pos-dragging{
 .pc-params{font-size:10px;color:var(--muted);margin-top:7px;font-family:Consolas,monospace;letter-spacing:.01em}
 .preset-card.active{border-color:rgb(var(--pink-rgb) / .6);background:rgb(var(--pink-rgb) / .08);box-shadow:0 0 18px rgb(var(--pink-rgb) / .12)}
 
-/* 设置：宽屏三列紧凑排布；中窄屏用分栏瀑布流，避免卡片之间出现大片空白 */
-.set-body{display:flex;align-items:flex-start;gap:10px}
+/* 设置：宽屏三列紧凑排布；中窄屏用常规 Flex 双列换行（避免多列 columns 在部分 WebView 上滚动失效） */
+.set-body{display:flex;align-items:flex-start;gap:10px;touch-action:pan-y}
 .set-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:6px}
 @media (max-width:919px){
-  .set-body{display:block;columns:2;column-gap:10px;column-fill:balance}
-  .set-col{display:contents}
+  .set-body{display:flex;flex-wrap:wrap;gap:10px}
+  .set-col{flex:1 1 calc(50% - 5px)}
+  .set-col:last-child{flex:1 1 100%}
 }
 .set-group{
-  margin:0 0 6px;min-width:0;align-self:stretch;display:inline-block;width:100%;vertical-align:top;
-  break-inside:avoid;-webkit-column-break-inside:avoid;
+  margin:0 0 6px;min-width:0;align-self:stretch;width:100%;
   background:linear-gradient(180deg,var(--s1),var(--s0));
   border:1px solid var(--line);border-radius:16px;padding:6px 12px 6px;
 }
@@ -1079,7 +1079,8 @@ body.pedal-edit .pedal.pos-dragging{
   .tut-list.two{columns:1}
 }
 @media (max-width:640px){
-  .set-body{columns:1}
+  .set-body{flex-wrap:wrap}
+  .set-col,.set-col:last-child{flex:1 1 100%}
   .tut-layout{flex-direction:column}
   .tut-nav{width:auto;flex-direction:row;border-right:none;border-bottom:1px solid var(--line);padding:8px 10px;gap:5px}
   .tut-tab{padding:7px 8px}

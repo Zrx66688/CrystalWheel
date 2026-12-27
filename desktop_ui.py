@@ -24,13 +24,29 @@ except ImportError:  # pragma: no cover
     update_check = None
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QKeySequence, QLinearGradient, QPainter,
-                           QPainterPath, QPen, QPixmap, QShortcut)
+from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient,
+                           QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea,
                                QSizePolicy, QSystemTrayIcon, QVBoxLayout, QWidget)
 
+try:
+    from PIL import Image as PILImage
+except ImportError:  # pragma: no cover
+    PILImage = None
+
 APP_TITLE = "Crystal Wheel 掌舵 · 电脑端"
+
+
+def _pixmap_from_image_file(path: Path):
+    """用 PIL 解码为 RGB 后直通 QImage，绕开 Qt 图片插件（部分机器 png 插件异常会白屏）。"""
+    if PILImage is None:
+        return QPixmap(str(path))
+    with PILImage.open(path) as im:
+        rgb = im.convert("RGB")
+        w, h = rgb.size
+        qimg = QImage(rgb.tobytes("raw", "RGB"), w, h, w * 3, QImage.Format.Format_RGB888)
+        return QPixmap.fromImage(qimg.copy())
 
 TUTORIAL_HTML = """
 <div style="line-height:170%">
@@ -47,7 +63,7 @@ TUTORIAL_HTML = """
 · <b>定速巡航</b>：挡位左侧 － / ＋（Page Down / Page Up，长按连发）。<br>
 · <b>视野</b>：刹车与油门上方的触控板，按住往哪拖视线就往哪转（右摇杆绝对视角），松手按设定速度平滑回正；也可在设置里开启「陀螺仪控制视野」，倾斜手机即可调整视野（与触控板叠加），灵敏度可调、随时点「校准」以当前姿态回正。<br>
 · <b>仪表盘与按键状态同步</b>：中央显示时速、转速、定速巡航、限速、油量续航；超过限速时时速表半圆周围亮起红色呼吸光晕；双闪、左右转向灯、手刹、爆闪灯、ACC 巡航、大灯与雨刷随游戏内实际状态高亮（大灯区分 关/示宽/近光/远光，雨刷区分 关/间歇/慢/中/快，不同档位显示不同角标与高亮）；欧卡2 不提供车道保持数据。<br>
-· <b>转向灯</b>：方向盘左侧「左转灯」LB / 右侧「右转灯」RB；陀螺仪感应转向下为左侧刹车上方的「左转灯」与右侧油门上方的「右转灯」。<br>
+· <b>转向灯</b>：方向盘左侧「左转灯」LB / 右侧「右转灯」RB；陀螺仪感应转向下为左侧刹车上方的「左转灯」与右侧油门上方的「右转灯」；默认手柄 LB / RB，可在手机端设置 → 功能按键里改成任意键盘按键。<br>
 · <b>方向盘上方快捷键</b>：与右侧「视野」对称的 2×2 四键，默认大灯 L、车道保持 Num0、喇叭 H（按住）、视角 9。<br>
 · <b>中央按键</b>：固定两行，依次为双闪、雨刷、手刹、短亮远光、爆闪灯、ACC 巡航，以及自定义按键；默认最后两格空位可自定义名字与按键。<br>
 · <b>按键换位</b>：手机端「设置 → 功能按键 → 右侧按键位置 → 调整按键顺序」进入主界面拖放模式，按住任意按键滑到另一个按键上即可交换位置（方向盘上方四键与中央按键互通）；右上角备选栏提供挂车连接 T、交互 Enter、点火熄火 E、世界地图 M、气喇叭 N、差速锁 V、升降车轴 U、仪表信息 I，也可「＋ 新增」自建备选按键，拖入界面替换任意按键；支持一键恢复默认；小屏设备会自动收起次要按键，配置不丢失。<br><br>
@@ -455,7 +471,8 @@ class MainWindow(QMainWindow):
         self.qr = QLabel()
         self.qr.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.qr.setFixedSize(212, 212)
-        self.qr.setStyleSheet("background:#ffffff;border-radius:16px;padding:8px;")
+        self.qr.setWordWrap(True)
+        self.qr.setStyleSheet("background:#ffffff;border-radius:16px;padding:8px;color:#2a1620;font-size:12px;")
         wrap = QHBoxLayout()
         wrap.addStretch(1)
         wrap.addWidget(self.qr)
@@ -706,7 +723,7 @@ class MainWindow(QMainWindow):
             img = QLabel()
             p = root / fname
             if p.is_file():
-                pix = QPixmap(str(p))
+                pix = _pixmap_from_image_file(p)
                 img.setPixmap(pix.scaledToWidth(240, Qt.TransformationMode.SmoothTransformation))
             else:
                 img.setText(f"缺少图片：{fname}")
@@ -1003,18 +1020,27 @@ class MainWindow(QMainWindow):
         # 二维码 / 地址（等服务器确定端口与局域网 IP 后再生成）
         if hub.https_port and hub.ip and hub.ip != "127.0.0.1":
             url = hub.url
-            if url != self._qr_url:
-                self._qr_url = url
+            if self.lbl_url.text() != url:
                 self.lbl_url.setText(url)
+            if url != self._qr_url:
+                # 只有真正把像素画到 QLabel 上后才记录 _qr_url，失败时下一次刷新会重试
                 try:
-                    data = self.srv.qr_png(url)
-                    pm = QPixmap()
-                    pm.loadFromData(data, "PNG")
-                    if not pm.isNull():
-                        self.qr.setPixmap(pm.scaled(196, 196, Qt.AspectRatioMode.KeepAspectRatio,
-                                                    Qt.TransformationMode.SmoothTransformation))
+                    img = self.srv.qr_image(url)
+                    w, h = img.size
+                    raw = img.tobytes("raw", "RGB")
+                    qimg = QImage(raw, w, h, w * 3, QImage.Format.Format_RGB888)
+                    pm = QPixmap.fromImage(qimg.copy())
+                    if pm.isNull():
+                        raise RuntimeError("QPixmap.fromImage returned null")
+                    pm = pm.scaled(196, 196, Qt.AspectRatioMode.KeepAspectRatio,
+                                   Qt.TransformationMode.FastTransformation)
+                    if pm.isNull():
+                        raise RuntimeError("QPixmap.scaled returned null")
+                    self.qr.setPixmap(pm)
+                    self._qr_url = url
                 except Exception as exc:
                     self.srv.log("二维码生成失败: %r" % (exc,))
+                    self.qr.setText("二维码暂不可用\n请点「复制手机地址」")
             if self.lbl_pair.text() != hub.pair:
                 self.lbl_pair.setText(hub.pair)
 
@@ -1084,7 +1110,18 @@ class MainWindow(QMainWindow):
         except Exception:
             keys_down = set()
         active = pressed | keys_down
-        for key, _, _ in ACTION_PILLS:
+        km = getattr(pad, "keymap", {}) or {}
+        for key, name, hint in ACTION_PILLS:
+            if key in ("lb", "rb"):
+                cur = km.get(key) or ("PAD_LB" if key == "lb" else "PAD_RB")
+                cur_hint = {"PAD_LB": "LB", "PAD_RB": "RB"}.get(cur)
+                if cur_hint is None:
+                    cur_hint = cur[3:] if cur.startswith("Key") else (cur[5:] if cur.startswith("Digit") else cur)
+                txt = f'{name} <span style="color:#8a7580;font-size:10px">{cur_hint}</span>'
+                pill = self._pills.get(key)
+                if pill is not None and pill.text() != txt:
+                    pill.setText(txt)
+                    pill.setToolTip(f"{name}（当前按键 {cur_hint}，可在手机端设置 → 功能按键里改键）")
             self._set_pill(key, key in active)
         gear = str(getattr(hub, "gear", "N") or "N")
         head_txt = f"欧卡面板按键　（按下时高亮）　· 当前挡位 {gear}"
@@ -1127,7 +1164,13 @@ def run(args, srv) -> int:
     app.setFont(QFont("Microsoft YaHei UI", 10))
 
     srv.UI_MODE = True
-    hub = srv.Hub()
+    try:
+        hub = srv.Hub()
+    except SystemExit:
+        # ViGEmBus 驱动未安装等致命初始化错误：必须弹窗告知，不能无声闪退
+        QMessageBox.critical(None, APP_TITLE,
+                             srv.FATAL_MSG or ("初始化失败，请查看日志：\n" + str(srv.LOG_FILE)))
+        return 1
     if os.environ.get("PW_UI_DEMO"):
         # 仅用于离线截图自检
         hub.ip = "192.168.31.94"

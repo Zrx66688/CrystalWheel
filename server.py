@@ -172,7 +172,9 @@ def fatal(msg: str) -> None:
 try:
     import vgamepad as vg
 except Exception as exc:  # pragma: no cover
-    fatal("缺少 vgamepad，或 ViGEmBus 驱动未安装：%r\n请先执行: pip install vgamepad 并安装 ViGEmBus 驱动" % (exc,))
+    fatal("无法加载虚拟手柄库 vgamepad：%r\n"
+          "若使用 exe 请重新完整解压 CrystalWheel.exe（已内置该库）；"
+          "若从源码运行请执行 pip install -r requirements.txt" % (exc,))
 
 BTN_NAMES = ["a", "b", "x", "y", "lb", "rb", "ls", "rs", "up", "down", "left", "right", "start", "back"]
 X = vg.XUSB_BUTTON
@@ -189,6 +191,8 @@ BTN_MAP = {
 # 欧卡2 默认手柄布局里 X = 视角放大（放大舱内视角）、B = 仪表盘、A/Y/十字键也各有用途，
 # 这里在服务端白名单拦截，任何前端缓存或旧版页面都发不出 X 等按键，避免误触视角放大。
 PAD_SAFE_BTNS = {"lb", "rb"}
+# 左右转向灯可设置为虚拟手柄 LB/RB（默认）或任意键盘按键
+PAD_KEY_IDS = {"PAD_LB", "PAD_RB"}
 
 # ---------------- 键盘快捷键注入（默认欧卡2 键位，可被手机端按键映射覆盖） ----------------
 # 虚拟手柄只保留 LB / RB（左/右转向灯）与转向、油门、刹车；其余功能走键盘扫描码注入：
@@ -232,17 +236,22 @@ KEY_DEFS.update({f"Key{k}": (v, False) for k, v in _LETTER_SCAN.items()})
 
 # 动作 id -> 默认按键（手机端「设置 → 按键映射」可整体覆盖；gearup / geardown 也可改）
 DEFAULT_KEYMAP = {
+    "lb": "PAD_LB", "rb": "PAD_RB",
     "hazard": "KeyF", "wipers": "KeyP", "horn": "KeyH", "parking": "Space", "camera": "Digit9",
     "gearup": "ShiftRight", "geardown": "ControlRight",
     "cruiseup": "PageUp", "cruisedown": "PageDown",
     "headlight": "KeyL", "flash": "KeyJ", "beacon": "KeyO", "lanekeep": "Numpad0", "acc": "KeyC",
 }
-KEY_SCAN = {a: KEY_DEFS[k][0] for a, k in DEFAULT_KEYMAP.items()}
-KEY_EXT = {a for a, k in DEFAULT_KEYMAP.items() if KEY_DEFS[k][1]}
+KEY_SCAN = {a: KEY_DEFS[k][0] for a, k in DEFAULT_KEYMAP.items() if k in KEY_DEFS}
+KEY_EXT = {a for a, k in DEFAULT_KEYMAP.items() if k in KEY_DEFS and KEY_DEFS[k][1]}
 _ACTION_RE = re.compile(r"^[a-z][a-z0-9_]{1,23}$")
 _MAX_KEYMAP_ACTIONS = 48
 # 换挡滑块挡位顺序（gear_loop 按当前挡位逐级升 / 降档）
 GEAR_POS = {"R": 0, "N": 1, "D": 2}
+# 手动换挡保护期（秒）：手机滑块拨动后，等待游戏实际换挡到位期间，
+# 遥测不得把 gear / gear_target 拉回旧挡位（否则 N→D 会被瞬时拉回 N）。
+# 比手机端 6000ms 保护期多留 2s 余量；遥测一旦到位立即提前解除。
+GEAR_MANUAL_HOLD = 8.0
 
 
 def clean_keymap(raw) -> dict[str, str]:
@@ -258,7 +267,7 @@ def clean_keymap(raw) -> dict[str, str]:
             continue
         if action.startswith("gear") and action not in ("gearup", "geardown"):
             continue
-        if isinstance(key, str) and key in KEY_DEFS:
+        if isinstance(key, str) and (key in KEY_DEFS or (action in PAD_SAFE_BTNS and key in PAD_KEY_IDS)):
             out[action] = key
     km.update(out)
     return km
@@ -1450,7 +1459,12 @@ class PadController:
             before = {d["guid"] for d in di_enum_gamepads()}
         except Exception as exc:
             log("DirectInput 预枚举失败: %r" % (exc,))
-        self.pad = vg.VX360Gamepad()
+        try:
+            self.pad = vg.VX360Gamepad()
+        except Exception as exc:
+            fatal("虚拟 Xbox 360 手柄创建失败：%r\n"
+                  "请先在电脑上安装 ViGEmBus 驱动（https://github.com/ViGEm/ViGEmBus/releases），"
+                  "安装后重启本程序；若已安装请确认驱动服务正在运行。" % (exc,))
         self._prime_zero()
         try:
             self.di_index = int(self.pad.get_index())
@@ -1609,10 +1623,18 @@ class PadController:
         vx = clamp(num(st.get("vx")), -1.0, 1.0)
         vy = clamp(num(st.get("vy")), -1.0, 1.0)
         raw_btn = st.get("btn")
-        btn = {b for b in (raw_btn if isinstance(raw_btn, list) else []) if b in PAD_SAFE_BTNS}
+        raw_pad = {b for b in (raw_btn if isinstance(raw_btn, list) else []) if b in PAD_SAFE_BTNS}
         raw_keys = st.get("keys")
-        keys = {k for k in (raw_keys if isinstance(raw_keys, list) else []) if isinstance(k, str)
-                and k in self.keymap and not k.startswith("gear")}
+        raw_key_acts = {k for k in (raw_keys if isinstance(raw_keys, list) else []) if isinstance(k, str)
+                        and k in self.keymap and not k.startswith("gear")}
+        # 左右转向灯按当前映射分流：PAD_LB/PAD_RB 走虚拟手柄 LB/RB，改成键盘键则走扫描码注入
+        btn, keys = set(), set()
+        for a in raw_pad | raw_key_acts:
+            kid = self.keymap.get(a, "")
+            if a in PAD_SAFE_BTNS and kid in PAD_KEY_IDS:
+                btn.add(a)
+            elif kid in KEY_DEFS:
+                keys.add(a)
         if self.mode == "keyboard":
             try:
                 # 模拟量 → 方向键 / W / S（数字量，带迟滞避免在阈值附近抖动）
@@ -1699,8 +1721,10 @@ class Hub:
         self.connected = False
         self.last_seen = 0.0
         self.phone_addr = ""
-        self.gear = "N"          # 当前挡位（D/N/R）：默认空挡，并由游戏遥测实际挡位同步
-        self.gear_target = "N"   # 手机换挡滑块目标挡位：gear_loop 逐级点按升/降档键
+        self.gear = "N"             # 当前指令挡位（D/N/R）：gear_loop 按它与 gear_target 的差逐级拨
+        self.gear_target = "N"      # 手机换挡滑块目标挡位：gear_loop 逐级点按升/降档键
+        self.gear_actual = "N"      # 遥测读到的游戏真实挡位（无遥测时沿用上次）
+        self.gear_manual_until = 0.0  # 手动换挡保护截止时间（monotonic）
         self.stop_event: asyncio.Event | None = None
         self.ets2: Ets2AutoSwitch | None = None
         self.ets2_msg = ""
@@ -1813,8 +1837,11 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
                         continue
                     hub.pad.apply(data)
                     g = str(data.get("gear") or "").strip().upper()
-                    if g in GEAR_POS:
+                    if g in GEAR_POS and g != hub.gear_target:
                         hub.gear_target = g
+                        # 从游戏真实挡位起步逐级拨，避免上一次乐观推进留下的错位导致少拨/多拨
+                        hub.gear = hub.gear_actual
+                        hub.gear_manual_until = time.monotonic() + GEAR_MANUAL_HOLD
                     hub.last_seen = time.monotonic()
                     hub.connected = True
             elif msg.type == WSMsgType.ERROR:
@@ -1879,16 +1906,18 @@ async def telemetry_loop(hub: Hub) -> None:
                     except Exception:
                         pass
         # 与游戏内实际挡位同步：gear 为 SCS 遥测的真实挡位（0=空挡、负数=R、正数=前进挡）。
-        # 若没有待完成的手动换挡目标，则目标同步跟随游戏，避免把玩家手动挂的挡又拨回去；
-        # 若手机滑块正在等待游戏换到目标挡位，则只校正当前实际挡位，让 gear_loop 继续逐级升降档。
+        # 手动换挡保护期内（手机滑块刚拨动、游戏尚未完成换挡）绝不能把 gear_target 拉回旧挡位，
+        # 否则 N→D 会在 gear_loop 发出升档键后的第一次遥测读取中被打回 N；
+        # 只有「实际挡位已到达目标」或「保护期结束仍未到位」才以游戏实际挡位为准。
         if data.get("state") == "ok":
             g = data.get("gear")
             if isinstance(g, int):
                 mode = "R" if g < 0 else ("N" if g == 0 else "D")
-                if mode != hub.gear:
-                    if hub.gear_target == hub.gear:
-                        hub.gear_target = mode
+                hub.gear_actual = mode
+                if mode == hub.gear_target or time.monotonic() >= hub.gear_manual_until:
                     hub.gear = mode
+                    hub.gear_target = mode
+                    hub.gear_manual_until = 0.0
         # 雨刷档位同步：遥测布尔值权威判定开/关，档位由手机按键循环推进；
         # 如果玩家直接在游戏里打开雨刷，则兜底为 1 档（间歇）
         if data.get("state") == "ok":
@@ -1988,13 +2017,17 @@ async def check_update_handler(request: web.Request) -> web.StreamResponse:
 
 
 # ---------------- 电脑端面板（仅本机 127.0.0.1） ----------------
-def qr_png(data: str) -> bytes:
+def qr_image(data: str):
+    """生成二维码 PIL 图像（不依赖 Qt 图片插件，供桌面端直接转 QImage）。"""
     qr = qrcode.QRCode(border=2, box_size=8, error_correction=qrcode.constants.ERROR_CORRECT_M)
     qr.add_data(data)
     qr.make(fit=True)
-    img = qr.make_image(fill_color="#0b0f14", back_color="#ffffff")
+    return qr.make_image(fill_color="#0b0f14", back_color="#ffffff").convert("RGB")
+
+
+def qr_png(data: str) -> bytes:
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    qr_image(data).save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -2468,7 +2501,7 @@ td:last-child{color:#e0d0d8}
       </tbody>
     </table>
     <div class="notes">
-      转向 / 油门 / 刹车 / 转向灯 / 视野走虚拟 Xbox 360 手柄（左摇杆 X、RT、LT、LB、RB、右摇杆）；其余走欧卡2 键盘快捷键（可在手机端自由改键）。断线 1.5 秒自动回中。
+      转向 / 油门 / 刹车 / 视野走虚拟 Xbox 360 手柄（左摇杆 X、RT、LT、右摇杆），左右转向灯默认走手柄 LB / RB 且可在手机端「设置 → 功能按键」改成任意键盘按键；其余走欧卡2 键盘快捷键（可在手机端自由改键）。断线 1.5 秒自动回中。
     </div>
   </div>
 </div>

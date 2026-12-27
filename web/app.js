@@ -33,6 +33,11 @@ const KEY_GROUPS = [
   { id: 'fkeys', name: 'F 键' },
   { id: 'others', name: '其他' },
 ];
+// 左右转向灯默认走虚拟手柄 LB / RB，也可在设置里改成任意键盘按键
+const PAD_KEY_DEFS = {
+  PAD_LB: { id: 'PAD_LB', label: '手柄 LB（左转灯）', short: 'LB', group: 'pad' },
+  PAD_RB: { id: 'PAD_RB', label: '手柄 RB（右转灯）', short: 'RB', group: 'pad' },
+};
 const KEY_DEFS = {};
 function defKey(id, label, short, group) { KEY_DEFS[id] = { id, label, short: short || label, group }; }
 (function buildKeyDefs() {
@@ -64,6 +69,7 @@ function defKey(id, label, short, group) { KEY_DEFS[id] = { id, label, short: sh
 })();
 
 const DEFAULT_KEYMAP = {
+  lb: 'PAD_LB', rb: 'PAD_RB',
   hazard: 'KeyF', wipers: 'KeyP', horn: 'KeyH', parking: 'Space', camera: 'Digit9',
   headlight: 'KeyL', flash: 'KeyJ', beacon: 'KeyO', lanekeep: 'Numpad0', acc: 'KeyC',
   trailer: 'KeyT', interact: 'Enter', engine: 'KeyE', map: 'KeyM',
@@ -71,6 +77,7 @@ const DEFAULT_KEYMAP = {
   cruiseup: 'PageUp', cruisedown: 'PageDown', gearup: 'ShiftRight', geardown: 'ControlRight',
 };
 const KEYMAP_ROWS = [
+  { id: 'lb', name: '左转向灯' }, { id: 'rb', name: '右转向灯' },
   { id: 'hazard', name: '双闪' }, { id: 'wipers', name: '雨刷' }, { id: 'horn', name: '喇叭（按住）' },
   { id: 'parking', name: '手刹（按住）' }, { id: 'camera', name: '视角切换' },
   { id: 'headlight', name: '大灯 / 灯光模式' }, { id: 'flash', name: '短亮远光（闪灯）' }, { id: 'beacon', name: '爆闪灯' },
@@ -118,9 +125,15 @@ const ACTION_ORDER_LEGACY = ['slot1', 'slot2', 'hazard', 'wipers', 'horn', 'park
 const SLIM_HIDE_ORDER = ['flash', 'beacon', 'acc', 'parking', 'wipers', 'hazard', 'dashinfo', 'axle', 'diff', 'map', 'airhorn', 'interact', 'engine', 'trailer'];
 const ACTION_RE = /^[a-z][a-z0-9_]{1,23}$/;
 const MAX_CUSTOM = 8;
-function validKeyId(k) { return typeof k === 'string' && !!KEY_DEFS[k]; }
-function keyShort(k) { const d = KEY_DEFS[k]; return d ? d.short : (k || '—'); }
-function keyLong(k) { const d = KEY_DEFS[k]; return d ? d.label : (k || '未设置'); }
+function keyDef(k) { return KEY_DEFS[k] || PAD_KEY_DEFS[k] || null; }
+function validKeyId(k) { return typeof k === 'string' && !!keyDef(k); }
+function validKeyboardKeyId(k) { return typeof k === 'string' && !!KEY_DEFS[k]; }
+function keyShort(k) { const d = keyDef(k); return d ? d.short : (k || '—'); }
+function keyLong(k) { const d = keyDef(k); return d ? d.label : (k || '未设置'); }
+function padActionUsesKeyboard(a) {
+  const kid = cfg.keymap[a] || DEFAULT_KEYMAP[a];
+  return !(kid === 'PAD_LB' || kid === 'PAD_RB');
+}
 function normalizeCustom(arr) {
   const out = [];
   const seen = {};
@@ -140,7 +153,9 @@ function normalizeKeymap(raw, custom) {
   const km = Object.assign({}, DEFAULT_KEYMAP);
   if (raw && typeof raw === 'object') {
     for (const a in raw) {
-      if (!ACTION_RE.test(a) || !validKeyId(raw[a])) continue;
+      if (!ACTION_RE.test(a)) continue;
+      const ok = (a === 'lb' || a === 'rb') ? validKeyId(raw[a]) : validKeyboardKeyId(raw[a]);
+      if (!ok) continue;
       if (a.indexOf('gear') === 0 && a !== 'gearup' && a !== 'geardown') continue;
       km[a] = raw[a];
     }
@@ -912,14 +927,19 @@ function setupSafeSliders() {
       input.value = String(v);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     };
+    const release = (id) => {
+      try { if (row.hasPointerCapture(id)) row.releasePointerCapture(id); } catch (_) {}
+    };
     row.addEventListener('pointerdown', (e) => {
       if (row.classList.contains('off') || e.button > 0) return;
       const r = input.getBoundingClientRect();
       if (e.clientY < r.top - 8 || e.clientY > r.bottom + 8) return;   // 标签区域不拦截
       pid = e.pointerId; x0 = e.clientX; y0 = e.clientY; downT = performance.now();
       engaged = false; holdX = null;
-      try { row.setPointerCapture(pid); } catch (_) {}
+      // 触摸指针不显式捕获：Android WebView 下显式 setPointerCapture 会接管手势，
+      // 导致整个设置页竖向划不动；只靠 touch-action:pan-y 让原生滚动优先。
       if (e.pointerType === 'mouse') {
+        try { row.setPointerCapture(pid); } catch (_) {}
         engaged = true;
         row.classList.add('slider-active');
         apply(valueFromX(e.clientX));
@@ -929,14 +949,21 @@ function setupSafeSliders() {
       if (e.pointerId !== pid) return;
       const dx = e.clientX - x0, dy = e.clientY - y0;
       if (!engaged) {
-        // 竖向滚动意图：直接放行，绝不改动数值
-        if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx)) { pid = null; return; }
+        // 竖向滚动意图：立即彻底放行并释放捕获，绝不改动数值
+        if (Math.abs(dy) > 7 && Math.abs(dy) > Math.abs(dx)) {
+          const old = pid; pid = null; release(old);
+          row.classList.remove('slider-active');
+          return;
+        }
         // 长按原地解锁，或明确的横向拖动解锁
         const hold = performance.now() - downT >= 260 && Math.hypot(dx, dy) < 10;
         if (!((Math.abs(dx) >= 12 && Math.abs(dx) >= Math.abs(dy) * 1.1) || hold)) return;
         engaged = true;
         holdX = hold ? e.clientX : null;
         row.classList.add('slider-active');
+        if (e.pointerType === 'mouse') {
+          try { row.setPointerCapture(pid); } catch (_) {}
+        }
       }
       if (holdX !== null) {
         if (Math.abs(e.clientX - holdX) < 4) return;
@@ -946,6 +973,7 @@ function setupSafeSliders() {
       apply(valueFromX(e.clientX));
     });
     const end = (e) => {
+      release(e.pointerId);
       if (e.pointerId !== pid) return;
       pid = null; engaged = false; holdX = null;
       row.classList.remove('slider-active');
@@ -1481,13 +1509,16 @@ function bindActionBtn(btn) {
   const isKey = btn.dataset.key !== undefined;
   const name = isKey ? btn.dataset.key : btn.dataset.btn;
   if (!name) return;
-  const pool = isKey ? activeKeys : activeBtns;
   const mode = btn.dataset.mode;
+  // 左右转向灯按当前映射动态分流：手柄 LB/RB 走 activeBtns，改成键盘键后走 activeKeys
+  const poolFor = () => ((isKey || ((name === 'lb' || name === 'rb') && padActionUsesKeyboard(name)))
+    ? activeKeys : activeBtns);
   let timer = null;
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     try { btn.setPointerCapture(e.pointerId); } catch (_) {}
     btn.classList.add('down');
+    const pool = poolFor();
     // 连点同一个脉冲键时先松一次，保证服务端能识别为两次独立按键
     if (mode === 'pulse' && pool.has(name)) {
       pool.delete(name);
@@ -1506,6 +1537,7 @@ function bindActionBtn(btn) {
   });
   const release = () => {
     if (mode === 'hold') {
+      const pool = poolFor();
       clearTimeout(timer);
       pool.delete(name);
       btn.classList.remove('down');
@@ -1893,6 +1925,12 @@ function setupLayoutEdit() {
 }
 
 function updateKeyLabelsOnStatic() {
+  document.querySelectorAll('.turn-btn[data-btn]').forEach((el) => {
+    const a = el.dataset.btn;
+    if (a !== 'lb' && a !== 'rb') return;
+    el.title = (a === 'lb' ? '左转灯' : '右转灯') + ' · 当前按键：' + keyLong(actionKeyId(a)) +
+      '（可在设置 → 功能按键里改键）';
+  });
   document.querySelectorAll('.cc-k[data-k]').forEach((el) => {
     const a = el.dataset.k;
     el.textContent = keyShort(actionKeyId(a));
@@ -2113,10 +2151,14 @@ function deleteCustom(id) {
 }
 function openKeyPicker(actionId) {
   kpAction = actionId;
-  kpGroup = 'common';
-  const cur = actionId === '__candidate__' ? (pendingCandKey || 'KeyQ') : cfg.keymap[actionId];
+  const isTurn = actionId === 'lb' || actionId === 'rb';
+  kpGroup = isTurn ? 'pad' : 'common';
+  const cur = actionId === '__candidate__' ? (pendingCandKey || 'KeyQ')
+    : (cfg.keymap[actionId] || DEFAULT_KEYMAP[actionId]);
   $('kpTitle').textContent = '选择按键 · ' + (actionId === '__candidate__' ? '新备选按键' : actionName(actionId));
-  $('kpSub').textContent = '当前：' + keyLong(cur) + '　点一下要改成的键盘按键';
+  $('kpSub').textContent = '当前：' + keyLong(cur) + (isTurn
+    ? '　可选手柄 LB/RB，或切到键盘分组改键'
+    : '　点一下要改成的键盘按键');
   renderKeyPicker();
   $('keyPicker').classList.remove('hidden');
 }
@@ -2129,7 +2171,9 @@ function renderKeyPicker() {
   const tabs = $('kpTabs');
   if (!tabs) return;
   tabs.innerHTML = '';
-  KEY_GROUPS.forEach((g) => {
+  const isTurn = kpAction === 'lb' || kpAction === 'rb';
+  const groups = isTurn ? [{ id: 'pad', name: '手柄' }].concat(KEY_GROUPS) : KEY_GROUPS;
+  groups.forEach((g) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'kp-tab' + (g.id === kpGroup ? ' on' : '');
@@ -2139,7 +2183,20 @@ function renderKeyPicker() {
   });
   const grid = $('kpGrid');
   grid.innerHTML = '';
-  const cur = kpAction === '__candidate__' ? (pendingCandKey || 'KeyQ') : (kpAction ? cfg.keymap[kpAction] : '');
+  const cur = kpAction === '__candidate__' ? (pendingCandKey || 'KeyQ')
+    : (kpAction ? (cfg.keymap[kpAction] || DEFAULT_KEYMAP[kpAction]) : '');
+  if (isTurn && kpGroup === 'pad') {
+    Object.keys(PAD_KEY_DEFS).forEach((id) => {
+      const d = PAD_KEY_DEFS[id];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'kp-key' + (id === cur ? ' on' : '');
+      b.dataset.keyId = id;
+      b.innerHTML = '<span>' + escapeHtml(d.label) + '</span><small>' + escapeHtml(d.short) + '</small>';
+      b.addEventListener('click', () => pickKey(id));
+      grid.appendChild(b);
+    });
+  }
   Object.keys(KEY_DEFS).forEach((id) => {
     const d = KEY_DEFS[id];
     if (d.group !== kpGroup) return;
@@ -2155,7 +2212,10 @@ function renderKeyPicker() {
 function pickKey(keyId) {
   if (!kpAction || !validKeyId(keyId)) return;
   const act = kpAction;
+  const isTurn = act === 'lb' || act === 'rb';
+  if (!((act !== '__candidate__' && isTurn) ? validKeyId(keyId) : validKeyboardKeyId(keyId))) return;
   if (act === '__candidate__') {
+    if (!validKeyboardKeyId(keyId)) return;
     pendingCandKey = keyId;
     const btn = $('candKeyBtn');
     if (btn) btn.textContent = keyShort(keyId);
@@ -2164,6 +2224,7 @@ function pickKey(keyId) {
   }
   const others = Object.keys(cfg.keymap).filter((a) => a !== act && cfg.keymap[a] === keyId);
   cfg.keymap[act] = keyId;
+  if (isTurn) { activeBtns.delete(act); activeKeys.delete(act); send(true); }
   const si = SLOT_IDS.indexOf(act);
   if (si >= 0 && !cfg.slotLabels[si]) cfg.slotLabels[si] = '自定义' + (si + 1);
   saveCfg();
@@ -2176,6 +2237,9 @@ function pickKey(keyId) {
 function resetKeymap() {
   for (const a in DEFAULT_KEYMAP) cfg.keymap[a] = DEFAULT_KEYMAP[a];
   for (const sid of SLOT_IDS) { delete cfg.keymap[sid]; activeKeys.delete(sid); }
+  activeBtns.delete('lb'); activeBtns.delete('rb');
+  activeKeys.delete('lb'); activeKeys.delete('rb');
+  send(true);
   cfg.slotLabels = ['', ''];
   const map = Object.assign({}, cfg.keymap);
   cfg.custom.forEach((c) => {
