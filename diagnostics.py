@@ -26,7 +26,7 @@ ISSUE_URL = (
     "?labels=diagnostics&title=" + urllib.parse.quote("[诊断] 问题描述：")
 )
 APP_NAME = "Crystal Wheel"
-DEFAULT_TAG = "v2.0.1"
+DEFAULT_TAG = "v2.0.2"
 MAX_NOTE_LEN = 1000
 MAX_LOG_CHARS = 24000
 

@@ -26,11 +26,11 @@ APK_NAME = "CrystalWheel.apk"
 
 # 本程序构建时的基线（随 exe 一起打包，原地迭代更新附件时由发布脚本同步维护）
 BASELINE = {
-    "tag": "v2.0.1",
-    "apk_digest": "sha256:784cc2e3674bc260c2733b07f0888a2650f29e175b7c5e391af0320caa67cd25",
+    "tag": "v2.0.2",
+    "apk_digest": "sha256:dbc6323e4800e9891fcfc957557a4786123cf47946a912cd1393bb05cad76107",
     "apk_size": 115560,
-    "apk_version_code": 13,
-    "apk_version_name": "2.0.1",
+    "apk_version_code": 14,
+    "apk_version_name": "2.0.2",
 }
 
 _BASELINE_CACHE: dict | None = None
@@ -105,7 +105,7 @@ def _same_asset(asset: dict | None, digest: str, size: int | None = None) -> boo
 def check(timeout: float = 4.5) -> dict:
     """返回更新检查结果；不会抛异常。"""
     base = baseline()
-    local_tag = str(base.get("tag") or "v2.0.1")
+    local_tag = str(base.get("tag") or "v2.0.2")
     out = {
         "ok": False,
         "error": "",
