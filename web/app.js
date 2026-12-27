@@ -719,7 +719,9 @@ function gyroSoftDead(deg) {
 }
 // 由设备轴增量求「视野向右」yaw 与「视野向上」pitch（转向取 -yaw 得到「方向盘向右」）
 function gyroYawPitch(ax, ay) {
-  const ang = ((screenAngleDeg() % 360) + 360) % 360;
+  // 部分机型 / ROM 的 screen.orientation.angle 会带小偏差（89/91/269），
+  // 按 90° 取整归类，避免落回 0° 分支导致陀螺仪方向错乱
+  const ang = ((Math.round(screenAngleDeg() / 90) * 90) % 360 + 360) % 360;
   if (ang === 90) return { yaw: -ax, pitch: -ay };
   if (ang === 270) return { yaw: ax, pitch: ay };
   if (ang === 180) return { yaw: -ay, pitch: ax };
@@ -999,12 +1001,12 @@ function setupSafeSliders() {
     // 跨机型兜底：部分 Android WebView 下嵌套 overflow-y:auto 的原生触摸滚动会被吞掉
     // （自用手机正常、别人手机划不动）。先让原生滚动优先，若手指竖划超过 18px 而
     // scrollTop 纹丝不动，则透明接管 scrollTop 手动滚动，保证任何机型体验一致。
-    let tid = null, x0 = 0, y0 = 0, prevY = 0, startTop = 0, manual = false, veto = false;
+    let tid = null, x0 = 0, y0 = 0, prevY = 0, startTop = 0, pendingAt = 0, manual = false, veto = false;
     body.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) { tid = null; manual = false; veto = false; return; }
+      if (e.touches.length !== 1) { tid = null; manual = false; veto = false; pendingAt = 0; return; }
       const p = e.touches[0];
       tid = p.identifier; x0 = p.clientX; y0 = prevY = p.clientY;
-      startTop = body.scrollTop; manual = false; veto = false;
+      startTop = body.scrollTop; manual = false; veto = false; pendingAt = 0;
     }, { passive: true });
     body.addEventListener('touchmove', (e) => {
       if (tid === null || e.touches.length !== 1) return;
@@ -1015,10 +1017,17 @@ function setupSafeSliders() {
         if (veto) return;
         if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { veto = true; return; }  // 横向手势交给滑轨
         if (document.querySelector('.set-body .slider-row.slider-active')) { veto = true; return; }
-        if (Math.abs(dy) < 18 || Math.abs(dy) <= Math.abs(dx)) return;
         if (Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }  // 原生滚动正常，不双滚
+        if (Math.abs(dy) < 18 || Math.abs(dy) <= Math.abs(dx)) return;
+        // 只有存在可滚动内容时才接管；部分 WebView 的原生滚动会延迟十几毫秒启动，
+        // 先观察约 40ms，仍纹丝不动才判定被吞掉，并一次性补上累计位移，避免突然跳一下。
+        if (body.scrollHeight <= body.clientHeight + 2) { veto = true; return; }
+        const now = performance.now();
+        if (!pendingAt) { pendingAt = now; return; }
+        if (now - pendingAt < 40) return;
+        if (Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }
         manual = true;
-        body.scrollTop += y0 - p.clientY;
+        body.scrollTop = startTop + (y0 - p.clientY);
         prevY = p.clientY;
         markScrolling();
         e.preventDefault();
@@ -1126,6 +1135,20 @@ window.__pwNatOrient = (ax, ay, worldYaw) => {
   if (!(cfg.gyroLook || cfg.gyroSteer) || !gyroActive) return;
   nativeGyroSeen = true;
   applyGyroAxes(ax, ay, worldYaw);
+};
+// APK 从后台 / 休眠恢复时重新校准：静默清零平滑量与输出，不弹提示打扰
+window.__pwNatResume = () => {
+  gyroWebBase = null;
+  gyroSmoothYaw = gyroSmoothPitch = 0;
+  gyroSmoothSteerDeg = 0;
+  gyroLastAt = 0;
+  gyroSuppressUntil = performance.now() + 100;
+  gyroScreenAngle = screenAngleDeg();
+  gyroLookX = gyroLookY = 0;
+  gyroSteerVal = 0;
+  updateLookKnob(true);
+  updateGyroSteerUI();
+  quickSteer(true);
 };
 if (screen.orientation && typeof screen.orientation.addEventListener === 'function') {
   screen.orientation.addEventListener('change', onGyroScreenChange);
@@ -1547,6 +1570,7 @@ function actionName(id) {
   const a = BUILTIN_ACTIONS.find((x) => x.id === id);
   return a ? a.label : id;
 }
+const pulseTimers = new Map();   // 按动作去重：按钮重渲染后旧定时器不会提前松开新按下状态
 function bindActionBtn(btn) {
   const isKey = btn.dataset.key !== undefined;
   const name = isKey ? btn.dataset.key : btn.dataset.btn;
@@ -1555,12 +1579,15 @@ function bindActionBtn(btn) {
   // 左右转向灯按当前映射动态分流：手柄 LB/RB 走 activeBtns，改成键盘键后走 activeKeys
   const poolFor = () => ((isKey || ((name === 'lb' || name === 'rb') && padActionUsesKeyboard(name)))
     ? activeKeys : activeBtns);
-  let timer = null;
+  const timerKey = () => (poolFor() === activeKeys ? 'k:' : 'b:') + name;
   btn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     try { btn.setPointerCapture(e.pointerId); } catch (_) {}
     btn.classList.add('down');
     const pool = poolFor();
+    const tkey = timerKey();
+    clearTimeout(pulseTimers.get(tkey));
+    pulseTimers.delete(tkey);
     // 连点同一个脉冲键时先松一次，保证服务端能识别为两次独立按键
     if (mode === 'pulse' && pool.has(name)) {
       pool.delete(name);
@@ -1569,18 +1596,19 @@ function bindActionBtn(btn) {
     pool.add(name);
     send(true);
     if (mode === 'pulse') {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
+      pulseTimers.set(tkey, setTimeout(() => {
+        pulseTimers.delete(tkey);
         pool.delete(name);
         btn.classList.remove('down');
         send(true);
-      }, 150);
+      }, 150));
     }
   });
   const release = () => {
     if (mode === 'hold') {
       const pool = poolFor();
-      clearTimeout(timer);
+      clearTimeout(pulseTimers.get(timerKey()));
+      pulseTimers.delete(timerKey());
       pool.delete(name);
       btn.classList.remove('down');
       send(true);
@@ -1688,7 +1716,11 @@ function renderLayout() {
 }
 /* ---------- 屏幕尺寸自适应：小屏自动收起一行（或两行）次要按键，不丢配置 ---------- */
 function screenTier() {
-  const w = window.innerWidth, h = window.innerHeight;
+  // 刘海屏 / 挖孔屏 + viewport-fit=cover 下 innerWidth 会把 cutout 算进去，
+  // 用 visualViewport（若可用）取实际可视尺寸，避免小屏机型被误判为 full 而挤爆按钮
+  const vv = window.visualViewport;
+  const w = Math.min(window.innerWidth, vv && vv.width ? vv.width : window.innerWidth);
+  const h = Math.min(window.innerHeight, vv && vv.height ? vv.height : window.innerHeight);
   if (w <= 540 || h <= 310) return 'tiny';   // 2 列 × 2 行 = 4 个核心按键
   if (w <= 780 || h <= 380) return 'slim';   // 4 列 × 1 行 = 4 个按键（收起次要按键）
   return 'full';                             // 4 列 × 2 行 = 8 个按键
@@ -2354,7 +2386,14 @@ function applyGameKeymap(map) {
     if (!gameKeyAllowed(a, map[a])) continue;
     if (cfg.keymap[a] !== map[a]) { cfg.keymap[a] = map[a]; n++; }
   }
-  if (n) { saveCfg(); syncKeymap(); renderKeymapSheet(); }
+  if (n) {
+    // 转向灯从手柄 LB/RB 改到键盘（或反向）时，清掉旧通道的残留按下状态
+    for (const a of ['lb', 'rb']) {
+      if (padActionUsesKeyboard(a)) activeBtns.delete(a);
+      else activeKeys.delete(a);
+    }
+    saveCfg(); syncKeymap(); renderKeymapSheet(); send(true);
+  }
   return n;
 }
 async function autoSyncGameKeys() {

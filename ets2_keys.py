@@ -68,7 +68,8 @@ TURN_PAD_DEFAULT = {"lb": "PAD_LB", "rb": "PAD_RB"}
 PAD_JOY_BITS = {"lb": "joy.b5", "rb": "joy.b6"}
 
 _LINE_RE = re.compile(r'^\s*config_lines\[\d+\]:\s*"mix\s+(\S+)\s+`([^`]*)`"\s*$')
-_SIMPLE_KEY_RE = re.compile(r"^keyboard\.([a-z0-9]+)\?0$")
+# 不同键盘布局 / 地区设置下后缀可能是 ?0 / ?1 / ?2，也有不带后缀的写法
+_SIMPLE_KEY_RE = re.compile(r"^keyboard\.([a-z0-9]+)(?:\?\d)?$")
 
 
 def _documents_dirs() -> list[Path]:

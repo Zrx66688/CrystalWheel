@@ -450,7 +450,9 @@ body.pedal-edit .pedal.pos-dragging{
 
 /* ---------- 中央仪表 ---------- */
 .dash{
-  position:relative;min-height:0;overflow:hidden;touch-action:none;
+  /* 不能设 touch-action:none：它会压制子元素 .actions(overflow-y:auto;touch-action:pan-y)
+     的原生触摸滚动；各操作控件自身已单独设 touch-action:none，这里保留浏览器滚动能力 */
+  position:relative;min-height:0;overflow:hidden;touch-action:manipulation;
   border-radius:clamp(20px,3vw,26px);
   background:
     radial-gradient(120% 100% at 50% 0%, rgb(var(--pink-rgb) / .07), transparent 58%),
@@ -644,7 +646,11 @@ body.pedal-edit .pedal.pos-dragging{
 .mask{position:fixed;inset:0;z-index:20;background:rgba(4,2,3,.68);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
 .sheet{
   position:fixed;left:50%;top:50%;z-index:30;
-  width:min(980px,94vw);max-height:94dvh;
+  width:min(980px,94vw);
+  /* Android 7~9 的旧 WebView 不认识 dvh：若只写 dvh，整条 max-height 被丢弃，
+     弹层会被内容撑破屏幕，.sheet-body 永远不会产生滚动条（表现就是「设置页划不动」）。
+     先写 vh 兜底，再用 dvh 渐进增强。 */
+  max-height:94vh;max-height:94dvh;
   transform:translate(-50%,-50%);
   display:flex;flex-direction:column;
   background:linear-gradient(180deg,var(--s2),var(--s0));
@@ -662,7 +668,7 @@ body.pedal-edit .pedal.pos-dragging{
 .donate-tip{margin:4px 0 12px;font-size:13px;color:var(--text)}
 .donate-grid{display:flex;justify-content:center;gap:20px;flex-wrap:wrap}
 .donate-item{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px}
-.donate-item img{width:min(190px,36vw);max-height:44dvh;object-fit:contain;background:#fff;border-radius:12px;padding:4px}
+.donate-item img{width:min(190px,36vw);max-height:44vh;max-height:44dvh;object-fit:contain;background:#fff;border-radius:12px;padding:4px}
 .donate-item figcaption{font-size:12px;color:var(--pink);font-weight:700}
 .upd-title{font-size:16px;font-weight:800;color:var(--pink);margin:6px 0 10px}
 .upd-detail{font-size:12.5px;color:var(--text2);line-height:1.75;text-align:left;
@@ -976,7 +982,7 @@ body.pedal-edit .pedal.pos-dragging{
   background:rgba(4,2,3,.72);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);
 }
 .kp-box{
-  width:min(760px,94vw);max-height:90dvh;display:flex;flex-direction:column;overflow:hidden;
+  width:min(760px,94vw);max-height:90vh;max-height:90dvh;display:flex;flex-direction:column;overflow:hidden;
   background:linear-gradient(180deg,var(--s2),var(--s0));border:1px solid var(--line2);border-radius:20px;
   box-shadow:0 28px 80px rgba(0,0,0,.75), inset 0 1px 0 rgba(255,255,255,.06);animation:popIn .16s ease;
 }
@@ -995,7 +1001,7 @@ body.pedal-edit .pedal.pos-dragging{
 }
 .kp-tab.on{color:var(--pink);border-color:rgb(var(--pink-rgb) / .55);background:rgb(var(--pink-rgb) / .12)}
 .kp-grid{
-  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
   display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:6px;padding:10px 12px 12px;
   align-content:start;
 }
@@ -1012,7 +1018,7 @@ body.pedal-edit .pedal.pos-dragging{
 .kp-head-r{flex:none;display:flex;align-items:center;gap:6px}
 .op-box{width:min(560px,94vw)}
 .op-list{
-  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
   display:flex;flex-direction:column;gap:4px;padding:9px 12px 12px;
 }
 .op-row{
@@ -1043,7 +1049,7 @@ body.pedal-edit .pedal.pos-dragging{
 .tut-nav{
   flex:none;width:clamp(160px,18vw,208px);display:flex;flex-direction:column;gap:6px;
   padding:10px 10px 10px 14px;border-right:1px solid var(--line);background:rgba(255,255,255,.012);
-  overflow-y:auto;overscroll-behavior:contain;
+  overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
 }
 .tut-tab{
   flex:none;display:flex;align-items:center;gap:9px;text-align:left;width:100%;
@@ -1063,7 +1069,7 @@ body.pedal-edit .pedal.pos-dragging{
   flex:none;font-family:Consolas,monospace;font-size:10px;font-weight:800;color:#2b0a1e;
   background:linear-gradient(180deg,var(--pink-l),var(--pink));border-radius:6px;padding:2px 6px;letter-spacing:.03em;
 }
-.tutorial{line-height:1.65;overscroll-behavior:contain;padding:10px 14px 12px}
+.tutorial{line-height:1.65;overscroll-behavior:contain;overflow-y:auto;touch-action:pan-y;padding:10px 14px 12px}
 .tut-pane{
   display:none;background:linear-gradient(180deg,var(--s1),var(--s0));
   border:1px solid var(--line);border-radius:16px;padding:12px 16px 14px;

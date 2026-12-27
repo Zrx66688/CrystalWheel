@@ -1906,7 +1906,11 @@ class PadController:
             self.vx = self.vy = 0.0   # 键盘兼容模式不支持右摇杆视野
             self.pressed = btn
             self.keys = keys
-            self._sync_keys()
+            try:
+                self._sync_keys()
+            except Exception as exc:
+                # 扫描码注入可能被安全软件拦截；只记日志，不能让 WebSocket 崩溃或误驱动重建
+                log("键盘兼容模式快捷键注入异常: %r" % (exc,))
             self._last_sig = sig
             return True
         try:
@@ -1929,7 +1933,10 @@ class PadController:
         self.pressed = btn
         # 键盘快捷键：按动作集合 → 物理键集合做差量，重复状态不重复注入
         self.keys = keys
-        self._sync_keys()
+        try:
+            self._sync_keys()
+        except Exception as exc:
+            log("功能键扫描码注入异常: %r" % (exc,))
         self._last_sig = sig
         return True
 
@@ -1972,6 +1979,7 @@ class Hub:
         self.pad = PadController(mode)
         self.pair = secrets.token_hex(3).upper()  # 6 位配对码
         self.ip = "127.0.0.1"
+        self.lan_ips: list[str] = []
         self.https_port = 8443
         self.panel_port = 8080
         self.ws = None
@@ -2401,31 +2409,92 @@ async def panel_shutdown(request: web.Request) -> web.StreamResponse:
 
 
 # ---------------- 证书 ----------------
-def get_lan_ip(preferred: str = "") -> str:
+def _is_private_ipv4(s: str) -> bool:
+    try:
+        a = ipaddress.ip_address(s)
+    except ValueError:
+        return False
+    return a.version == 4 and not a.is_loopback and (a.is_private or a.is_link_local)
+
+
+def lan_ip_candidates(preferred: str = "") -> list[str]:
+    """枚举本机可用于局域网连接的 IPv4 地址，按优先级排序。
+
+    多网卡 / VPN / 加速器 / 虚拟交换机环境下，单一「UDP connect 8.8.8.8」拿到的
+    可能是虚拟网卡地址，手机连不上。这里把所有活跃私网地址都收集起来：
+    - 首选用户显式指定的 --ip；
+    - 其次是默认路由出口 IP（与原先一致）；
+    - 其余活跃私网 / 链路本地地址作为备选，写入证书 SAN 与 UDP 发现结果。
+    """
+    out: list[str] = []
+
+    def add(s: str) -> None:
+        s = str(s or "").strip()
+        if not s or s in out or not _is_private_ipv4(s):
+            return
+        if s == "127.0.0.1":
+            return
+        out.append(s)
+
     if preferred:
-        return preferred
+        add(preferred)
+    # 默认路由出口地址：沿用原 get_lan_ip 的行为作为主地址
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
+        add(s.getsockname()[0])
     except Exception:
-        try:
-            return socket.gethostbyname(socket.gethostname())
-        except Exception:
-            return "127.0.0.1"
+        pass
     finally:
         s.close()
+    # 本机主机名解析出的所有地址
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            add(info[4][0])
+    except Exception:
+        pass
+    # 常见私网网关 / 广播探测地址：通过 connect 拿到对应网卡的本机出口 IP
+    for probe in ("192.168.1.1", "192.168.0.1", "10.0.0.1", "172.16.0.1", "169.254.1.1"):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((probe, 80))
+            add(s.getsockname()[0])
+        except Exception:
+            pass
+        finally:
+            s.close()
+    # 按常见 Wi-Fi 网段优先排序：192.168.x > 10.x > 172.16~31 > 169.254
+    def rank(ip: str) -> int:
+        if ip.startswith("192.168."):
+            return 0
+        if ip.startswith("10."):
+            return 1
+        if ip.startswith("172."):
+            return 2
+        return 3
+    primary = out[0] if out else ""
+    rest = sorted([x for x in out if x != primary], key=rank)
+    return ([primary] if primary else []) + rest
 
 
-def ensure_cert(ip: str) -> tuple[Path, Path]:
+def get_lan_ip(preferred: str = "") -> str:
+    cands = lan_ip_candidates(preferred)
+    if preferred:
+        return preferred
+    return cands[0] if cands else "127.0.0.1"
+
+
+def ensure_cert(ip: str, extra_ips: tuple[str, ...] | list[str] = ()) -> tuple[Path, Path]:
     CERT_DIR.mkdir(exist_ok=True)
     cert_path = CERT_DIR / "cert.pem"
     key_path = CERT_DIR / "key.pem"
     meta_path = CERT_DIR / "meta.json"
+    all_ips = [ip] + [x for x in extra_ips if x and x != ip]
     need = True
     if cert_path.exists() and key_path.exists() and meta_path.exists():
         try:
-            if json.loads(meta_path.read_text("utf-8")).get("ip") == ip:
+            meta = json.loads(meta_path.read_text("utf-8"))
+            if meta.get("ip") == ip and meta.get("all_ips", [ip]) == all_ips:
                 need = False
         except Exception:
             pass
@@ -2437,8 +2506,12 @@ def ensure_cert(ip: str) -> tuple[Path, Path]:
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, APP_NAME + " Local"),
         ])
         san = [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
-        if ip and ip != "127.0.0.1":
-            san.append(x509.IPAddress(ipaddress.ip_address(ip)))
+        for x in all_ips:
+            if x and x != "127.0.0.1":
+                try:
+                    san.append(x509.IPAddress(ipaddress.ip_address(x)))
+                except ValueError:
+                    pass
         cert = (
             x509.CertificateBuilder()
             .subject_name(name).issuer_name(name)
@@ -2455,8 +2528,8 @@ def ensure_cert(ip: str) -> tuple[Path, Path]:
             serialization.PrivateFormat.TraditionalOpenSSL,
             serialization.NoEncryption(),
         ))
-        meta_path.write_text(json.dumps({"ip": ip}), "utf-8")
-        log(f"已生成本地 HTTPS 证书（SAN 含 {ip}）")
+        meta_path.write_text(json.dumps({"ip": ip, "all_ips": all_ips}), "utf-8")
+        log(f"已生成本地 HTTPS 证书（SAN 含 {', '.join(all_ips)}）")
     return cert_path, key_path
 
 
@@ -2521,6 +2594,7 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
             "app": app_id, "name": socket.gethostname(),
             "ip": self.hub.ip, "https_port": self.hub.https_port,
             "panel_port": self.hub.panel_port,
+            "alt_ips": [x for x in getattr(self.hub, "lan_ips", []) if x != self.hub.ip],
         }, ensure_ascii=False).encode("utf-8")
         try:
             self.transport.sendto(info, addr)
@@ -2543,8 +2617,9 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     hub = hub or Hub()
     hub.stop_event = asyncio.Event()
     hub.pair = load_or_create_pair(args.pair)
-    hub.ip = get_lan_ip(args.ip)
-    cert_path, key_path = ensure_cert(hub.ip)
+    hub.lan_ips = lan_ip_candidates(args.ip)
+    hub.ip = hub.lan_ips[0] if hub.lan_ips else (args.ip or "127.0.0.1")
+    cert_path, key_path = ensure_cert(hub.ip, hub.lan_ips)
     ssl_ctx = make_ssl_context(cert_path, key_path)
 
     https_app = web.Application()

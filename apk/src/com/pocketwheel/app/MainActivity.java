@@ -66,6 +66,11 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private boolean onSetup = true;
     private boolean autoRetried = false;
+    private boolean altTried = false;
+    private boolean destroyed = false;
+    private AlertDialog errorDialog = null;
+    private Runnable altTimeout = null;
+    private List<String> lastDiscoveredAlts = new ArrayList<>();
 
     // 陀螺仪兜底：WebView 若没有派发 deviceorientation 事件，直接读取系统旋转矢量传感器
     private SensorManager sensorMgr;
@@ -107,7 +112,9 @@ public class MainActivity extends Activity {
         s.setDisplayZoomControls(false);
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
-        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // 电脑端 exe 每次都会下发最新网页；禁用 WebView 磁盘缓存，
+        // 避免不同品牌 WebView 缓存策略不一致导致别人手机还跑着旧界面
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setTextZoom(100);
 
         web.addJavascriptInterface(new Bridge(), "PW");
@@ -116,6 +123,13 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 onSetup = url != null && url.startsWith("file:///android_asset/");
+                if (!onSetup && altTimeout != null) {
+                    web.removeCallbacks(altTimeout);
+                    altTimeout = null;
+                    autoRetried = false;
+                    altTried = false;
+                    lastDiscoveredAlts = new ArrayList<>();
+                }
             }
 
             @Override
@@ -126,7 +140,7 @@ public class MainActivity extends Activity {
                     host = Uri.parse(error.getUrl()).getHost();
                 } catch (Exception ignored) {
                 }
-                if (host != null && (isPrivateHost(host) || host.equals(prefs.getString("ip", "")))) {
+                if (isAllowedHost(host)) {
                     handler.proceed();
                 } else {
                     handler.cancel();
@@ -167,6 +181,7 @@ public class MainActivity extends Activity {
         } else {
             onSetup = false;
             autoRetried = false;
+            altTried = false;
             web.loadUrl(url);
         }
     }
@@ -177,53 +192,115 @@ public class MainActivity extends Activity {
     }
 
     private void handleMainFrameError() {
-        if (onSetup || isFinishing()) return;
-        if (!autoRetried) {
-            // 电脑 IP 可能变了或端口被占用换了端口：自动在局域网重新搜索一次
-            autoRetried = true;
-            runDiscovery(new DiscoverCb() {
-                @Override
-                public void onResult(List<JSONObject> list) {
-                    JSONObject pick = pickServer(list);
-                    if (pick != null) {
-                        prefs.edit()
-                                .putString("ip", pick.optString("ip", prefs.getString("ip", "")))
-                                .putInt("port", pick.optInt("https_port", DEFAULT_PORT))
-                                .apply();
-                        String url = savedUrl();
-                        if (url != null) {
-                            onSetup = false;
-                            web.loadUrl(url);
-                            return;
-                        }
-                    }
-                    showErrorDialog();
-                }
-            });
-        } else {
-            showErrorDialog();
+        if (onSetup || isFinishing() || destroyed) return;
+        // 多网卡 / VPN / 加速器电脑可能广播了虚拟网卡 IP：先轮换同电脑的备选局域网地址
+        if (!altTried) {
+            altTried = true;
+            List<String> alts = savedAltIps();
+            if (!alts.isEmpty()) {
+                tryAltIps(alts, 0);
+                return;
+            }
         }
+        rediscoverOrFail();
+    }
+
+    private void rediscoverOrFail() {
+        if (autoRetried) {
+            showErrorDialog();
+            return;
+        }
+        // 电脑 IP 可能变了或端口被占用换了端口：自动在局域网重新搜索一次
+        autoRetried = true;
+        runDiscovery(new DiscoverCb() {
+            @Override
+            public void onResult(List<JSONObject> list) {
+                JSONObject pick = pickServer(list);
+                if (pick != null) {
+                    prefs.edit()
+                            .putString("ip", pick.optString("ip", prefs.getString("ip", "")))
+                            .putInt("port", pick.optInt("https_port", DEFAULT_PORT))
+                            .putString("alt_ips", pick.optString("alt_ips", "[]"))
+                            .apply();
+                    String url = savedUrl();
+                    if (url != null) {
+                        onSetup = false;
+                        web.loadUrl(url);
+                        return;
+                    }
+                }
+                showErrorDialog();
+            }
+        });
+    }
+
+    private void tryAltIps(final List<String> alts, final int idx) {
+        if (destroyed || isFinishing() || onSetup) return;
+        if (idx >= alts.size()) {
+            rediscoverOrFail();
+            return;
+        }
+        final String ip = alts.get(idx);
+        prefs.edit().putString("ip", ip).apply();
+        String url = savedUrl();
+        if (url == null) {
+            tryAltIps(alts, idx + 1);
+            return;
+        }
+        if (altTimeout != null) web.removeCallbacks(altTimeout);
+        altTimeout = () -> {
+            altTimeout = null;
+            tryAltIps(alts, idx + 1);
+        };
+        web.postDelayed(altTimeout, 1800);
+        onSetup = false;
+        web.loadUrl(url);
+    }
+
+    private List<String> savedAltIps() {
+        List<String> out = new ArrayList<>();
+        String saved = prefs.getString("ip", "");
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("alt_ips", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String ip = arr.optString(i, "").trim();
+                if (!ip.isEmpty() && !ip.equals(saved) && isPrivateHost(ip) && !out.contains(ip)) {
+                    out.add(ip);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private boolean isAllowedHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        if (isPrivateHost(host) || host.equals(prefs.getString("ip", ""))) return true;
+        return savedAltIps().contains(host);
     }
 
     private void showErrorDialog() {
-        if (isFinishing() || isDestroyed()) return;
-        new AlertDialog.Builder(this)
+        if (destroyed || isFinishing() || isDestroyed()) return;
+        if (errorDialog != null && errorDialog.isShowing()) return;
+        errorDialog = new AlertDialog.Builder(this)
                 .setTitle("连接不上电脑")
                 .setMessage("请确认：\n· 电脑端 CrystalWheel.exe 已启动\n· 手机和电脑在同一个 Wi-Fi\n· Windows 防火墙已允许 Crystal Wheel 访问专用网络")
                 .setPositiveButton("重试", (d, w) -> openSavedOrSetup())
                 .setNeutralButton("重新配对", (d, w) -> {
-                    prefs.edit().remove("code").remove("ip").apply();
+                    prefs.edit().remove("code").remove("ip").remove("alt_ips").apply();
                     loadSetup();
                 })
                 .setNegativeButton("退出", (d, w) -> finish())
                 .setCancelable(false)
+                .setOnDismissListener(d -> errorDialog = null)
                 .show();
     }
 
     private static boolean isPrivateHost(String host) {
         if (host == null) return false;
         if (host.equals("localhost") || host.equals("127.0.0.1")) return true;
-        if (host.startsWith("192.168.") || host.startsWith("10.")) return true;
+        // 手机热点 / AP 直连时 Windows 可能分配 169.254.x.x 链路本地地址
+        if (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("169.254.")) return true;
         if (host.startsWith("172.")) {
             String[] p = host.split("\\.");
             if (p.length == 4) {
@@ -327,6 +404,8 @@ public class MainActivity extends Activity {
                         c.put("name", o.optString("name", "电脑"));
                         c.put("ip", ip);
                         c.put("https_port", port);
+                        JSONArray alts = o.optJSONArray("alt_ips");
+                        if (alts != null) c.put("alt_ips", alts);
                         out.add(c);
                     } catch (SocketTimeoutException te) {
                         // 继续等到超时截止
@@ -340,7 +419,25 @@ public class MainActivity extends Activity {
                 if (sock != null) sock.close();
             }
             final List<JSONObject> res = out;
-            runOnUiThread(() -> cb.onResult(res));
+            runOnUiThread(() -> {
+                lastDiscoveredAlts = new ArrayList<>();
+                String saved = prefs.getString("ip", "");
+                for (JSONObject c : res) {
+                    if (!saved.isEmpty() && saved.equals(c.optString("ip", ""))) {
+                        JSONArray alts = c.optJSONArray("alt_ips");
+                        if (alts != null) {
+                            for (int i = 0; i < alts.length(); i++) {
+                                String x = alts.optString(i, "");
+                                if (!x.isEmpty() && isPrivateHost(x) && !lastDiscoveredAlts.contains(x)) {
+                                    lastDiscoveredAlts.add(x);
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+                cb.onResult(res);
+            });
         }, "pw-discover").start();
     }
 
@@ -537,8 +634,14 @@ public class MainActivity extends Activity {
                     jsError(err);
                     return;
                 }
-                prefs.edit().putString("ip", host).putInt("port", port).putString("code", c).apply();
+                JSONArray alts = new JSONArray();
+                for (String x : lastDiscoveredAlts) {
+                    if (!x.equals(host)) alts.put(x);
+                }
+                prefs.edit().putString("ip", host).putInt("port", port).putString("code", c)
+                        .putString("alt_ips", alts.toString()).apply();
                 autoRetried = false;
+                altTried = false;
                 onSetup = false;
                 web.loadUrl("https://" + host + ":" + port + "/?p=" + c);
             });
@@ -557,7 +660,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void reset() {
             runOnUiThread(() -> {
-                prefs.edit().remove("code").remove("ip").apply();
+                prefs.edit().remove("code").remove("ip").remove("alt_ips").apply();
+                autoRetried = false;
+                altTried = false;
+                lastDiscoveredAlts = new ArrayList<>();
                 loadSetup();
             });
         }
@@ -615,7 +721,15 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (web != null) web.onResume();
-        if (sensorWanted) startNativeSensor();
+        if (sensorWanted) {
+            // 休眠 / 切后台回来后手机姿态可能已变化，丢弃旧校准基准并让网页清零平滑量，
+            // 下一帧传感器数据自动成为新零点，避免陀螺仪突然偏转
+            synchronized (qLock) { haveCal = false; }
+            startNativeSensor();
+            if (web != null) {
+                web.evaluateJavascript("window.__pwNatResume&&window.__pwNatResume()", null);
+            }
+        }
         applyFullscreen();
     }
 
@@ -628,6 +742,13 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
+        if (altTimeout != null && web != null) web.removeCallbacks(altTimeout);
+        altTimeout = null;
+        if (errorDialog != null && errorDialog.isShowing()) {
+            try { errorDialog.dismiss(); } catch (Exception ignored) {}
+        }
+        errorDialog = null;
         sensorWanted = false;
         stopNativeSensor();
         if (web != null) {
