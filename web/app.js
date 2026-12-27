@@ -404,6 +404,23 @@ const qs = new URLSearchParams(location.search);
 let pair = (qs.get('p') || localStorage.getItem(PAIR_KEY) || '').trim().toUpperCase();
 if (qs.get('p')) { try { localStorage.setItem(PAIR_KEY, pair); } catch (_) {} }
 
+/* ================= 诊断信息（仅内存缓存，用户点击后才上报） ================= */
+const diagErrors = [];          // 最近 30 条页面异常
+let diagLastDisconnect = '';    // 最近一次 WebSocket 断开原因
+let diagLastDisconnectAt = 0;
+function diagPushError(msg) {
+  try {
+    diagErrors.push(String(msg || '').slice(0, 260));
+    if (diagErrors.length > 30) diagErrors.shift();
+  } catch (_) {}
+}
+window.addEventListener('error', (e) => {
+  diagPushError('error: ' + (e.message || 'unknown') + ' @' + (e.filename || '').split('/').pop() + ':' + (e.lineno || 0));
+});
+window.addEventListener('unhandledrejection', (e) => {
+  diagPushError('rejection: ' + ((e.reason && e.reason.message) || e.reason || 'unknown'));
+});
+
 /* ================= 运行状态 ================= */
 let wheelAngle = 0;            // 屏幕方向盘当前转角（度，右正左负）
 let wheelTouching = false;     // 手指是否正按在方向盘上
@@ -2451,8 +2468,11 @@ function connect() {
     setConn('on', '已连接');
     sendKeymap();       // 连接后立即把手机端保存的按键映射发给电脑端
   };
-  w.onclose = () => {
+  w.onclose = (e) => {
     if (ws !== w) return;
+    diagLastDisconnect = 'code=' + (e && e.code != null ? e.code : '?') +
+      (e && e.reason ? ' reason=' + String(e.reason).slice(0, 80) : '');
+    diagLastDisconnectAt = Date.now();
     wsOpen = false;
     setConn('off', '重连中…');
     tele = { state: 'off' };
@@ -2755,6 +2775,147 @@ async function checkUpdates() {
     if (apk) apk.textContent = '';
   }
 }
+/* ---------- 诊断日志与问题反馈（仅用户主动点击时触发） ---------- */
+function diagApiUrl(path, extra) {
+  return path + '?p=' + encodeURIComponent(pair || '') + (extra || '');
+}
+function diagCollectMobile() {
+  const ua = navigator.userAgent || '';
+  const wv = /Version\/([\d.]+).*Chrome\//.exec(ua);
+  const vp = window.visualViewport;
+  return {
+    at: new Date().toLocaleString('zh-CN'),
+    ua: ua.slice(0, 260),
+    android: (navigator.os || navigator.platform || 'unknown') + '/' + (navigator.appVersion || '').slice(0, 60),
+    webview_version: wv ? wv[1] : '',
+    viewport: (screen ? screen.width + 'x' + screen.height : '?') +
+      ' / inner ' + window.innerWidth + 'x' + window.innerHeight +
+      (vp ? ' / visual ' + Math.round(vp.width) + 'x' + Math.round(vp.height) : ''),
+    orientation: screen && screen.orientation ? screen.orientation.angle : (window.orientation ?? '?'),
+    tier: typeof screenTier === 'function' ? screenTier() : '?',
+    dpr: window.devicePixelRatio || 1,
+    connected: !!wsOpen,
+    server_mode: serverMode,
+    last_disconnect: diagLastDisconnect ? (diagLastDisconnect +
+      ' @' + new Date(diagLastDisconnectAt).toLocaleTimeString('zh-CN')) : '',
+    gyro_native: typeof window.__pwNatResume === 'function',
+    gyro_web_active: !!gyroActive,
+    gyro_web_calibrated: !!gyroWebBase,
+    steer_mode: (cfg && cfg.steerMode) || 'wheel',
+    gyro_look: !!(cfg && cfg.gyroLook),
+    errors: diagErrors.slice(-12),
+    note: ($('diagNote') && $('diagNote').value.trim().slice(0, 1000)) || '',
+  };
+}
+function diagRenderEnv() {
+  const el = $('diagEnv');
+  if (!el) return;
+  const d = diagCollectMobile();
+  const lines = [
+    '连接状态：' + (d.connected ? '已连接' : '未连接') + '（' + d.server_mode + ' 模式）',
+    '屏幕：' + d.viewport + ' · 方向 ' + d.orientation + '° · 分级 ' + d.tier,
+    'WebView：' + (d.webview_version || '未知') + ' · ' + d.ua.slice(0, 90),
+    '陀螺仪：原生 ' + (d.gyro_native ? '支持' : '不支持') + ' · Web ' + (d.gyro_web_active ? '启用' : '关闭'),
+    '最近异常：' + (d.errors.length ? d.errors.length + ' 条' : '无'),
+  ];
+  if (d.last_disconnect) lines.push('上次断连：' + d.last_disconnect);
+  el.textContent = lines.join('\n');
+}
+function diagOpen() {
+  diagRenderEnv();
+  const r = $('diagResult');
+  if (r) r.textContent = '';
+  openSheet($('diagSheet'));
+}
+async function diagFetchReportText(note) {
+  const extra = '&format=text' + (note ? '&note=' + encodeURIComponent(note) : '');
+  const r = await fetch(diagApiUrl('/api/diagnostics/report', extra), { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return await r.text();
+}
+function diagCopyText(text) {
+  const fallback = () => new Promise((resolve, reject) => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      ok ? resolve() : reject(new Error('copy failed'));
+    } catch (e) { reject(e); }
+  });
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).catch(fallback);
+  }
+  return fallback();
+}
+async function diagUpload() {
+  const out = $('diagResult'), btn = $('diagUploadBtn');
+  const note = ($('diagNote') && $('diagNote').value.trim().slice(0, 1000)) || '';
+  if (btn) btn.disabled = true;
+  if (out) out.textContent = '正在脱敏收集并生成诊断报告…';
+  try {
+    const d = diagCollectMobile();
+    const r1 = await fetch(diagApiUrl('/api/diagnostics'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mobile: d, user_note: note }),
+    });
+    const j1 = await r1.json();
+    if (!r1.ok || !j1.ok) throw new Error(j1.error || ('HTTP ' + r1.status));
+    const r2 = await fetch(diagApiUrl('/api/diagnostics/upload'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_note: note }),
+    });
+    const j2 = await r2.json();
+    if (j2.ok) {
+      if (out) out.textContent = '上传成功！诊断报告已发送给接收端。';
+      toast('诊断日志已上传');
+    } else {
+      const text = j2.text || await diagFetchReportText(note);
+      if (out) out.textContent = (j2.detail || '未配置上传地址，已在本机生成报告。') +
+        '\n\n请点「复制诊断摘要」或「去 GitHub 反馈」把报告发给作者。';
+      window.__diagLastText = text;
+      toast('已生成脱敏诊断报告');
+    }
+    const st = $('diagStatus');
+    if (st) st.textContent = '已生成诊断报告 · 仅手动触发';
+  } catch (e) {
+    if (out) out.textContent = '诊断报告生成失败：' + (e && e.message ? e.message : e) +
+      '\n请确认手机与电脑处于同一网络且已连接。';
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function diagCopy() {
+  const out = $('diagResult');
+  const note = ($('diagNote') && $('diagNote').value.trim().slice(0, 1000)) || '';
+  try {
+    const text = window.__diagLastText || await diagFetchReportText(note);
+    await diagCopyText(text);
+    if (out) out.textContent = '诊断摘要已复制到剪贴板，可直接粘贴到聊天或 Issue。';
+    toast('诊断摘要已复制');
+  } catch (e) {
+    if (out) out.textContent = '复制失败：' + (e && e.message ? e.message : e);
+  }
+}
+async function diagIssue() {
+  const out = $('diagResult');
+  const note = ($('diagNote') && $('diagNote').value.trim().slice(0, 1000)) || '';
+  try {
+    const text = window.__diagLastText || await diagFetchReportText(note);
+    await diagCopyText(text);
+    if (out) out.textContent = '诊断摘要已复制，打开 GitHub 反馈页后直接粘贴即可。';
+    try {
+      window.open('https://github.com/Zrx66688/CrystalWheel/issues/new?labels=diagnostics&title='
+        + encodeURIComponent('[诊断] 问题描述：'), '_blank', 'noopener');
+    } catch (_) {}
+  } catch (e) {
+    if (out) out.textContent = '准备反馈失败：' + (e && e.message ? e.message : e);
+  }
+}
 function openSheet(el) {
   closeSheets();
   $('mask').classList.remove('hidden');
@@ -2776,6 +2937,8 @@ function closeSheets() {
   if (dn) dn.classList.add('hidden');
   const up = $('updateSheet');
   if (up) up.classList.add('hidden');
+  const dg = $('diagSheet');
+  if (dg) dg.classList.add('hidden');
 }
 
 function markCustom() {
@@ -2813,6 +2976,14 @@ function bindSettings() {
 
   const checkUpdateBtn = $('checkUpdateBtn');
   if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', checkUpdates);
+  const diagBtn = $('diagBtn');
+  if (diagBtn) diagBtn.addEventListener('click', diagOpen);
+  const diagUploadBtn = $('diagUploadBtn');
+  if (diagUploadBtn) diagUploadBtn.addEventListener('click', diagUpload);
+  const diagCopyBtn = $('diagCopyBtn');
+  if (diagCopyBtn) diagCopyBtn.addEventListener('click', diagCopy);
+  const diagIssueBtn = $('diagIssueBtn');
+  if (diagIssueBtn) diagIssueBtn.addEventListener('click', diagIssue);
   const updOpenBtn = $('updOpenBtn');
   if (updOpenBtn) updOpenBtn.addEventListener('click', () => {
     const url = $('updVer').dataset.url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';

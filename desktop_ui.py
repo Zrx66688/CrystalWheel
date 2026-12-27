@@ -23,12 +23,17 @@ try:
 except ImportError:  # pragma: no cover
     update_check = None
 
+try:
+    import diagnostics
+except ImportError:  # pragma: no cover
+    diagnostics = None
+
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea,
-                               QSizePolicy, QSystemTrayIcon, QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton,
+                               QScrollArea, QSizePolicy, QSystemTrayIcon, QTextEdit, QVBoxLayout, QWidget)
 
 try:
     from PIL import Image as PILImage
@@ -824,7 +829,7 @@ class MainWindow(QMainWindow):
                           "QCheckBox{color:#dccbd4;font-size:12.5px}"
                           "QPushButton#checkUpdBtn{background:rgba(255,161,214,.14);"
                           "border:1px solid rgba(255,161,214,.6);color:#ffa1d6}")
-        dlg.resize(460, 240)
+        dlg.resize(520, 560)
         lay = QVBoxLayout(dlg)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(12)
@@ -894,6 +899,134 @@ class MainWindow(QMainWindow):
         row.addWidget(btn_dl)
         row.addWidget(btn_close)
         lay.addLayout(row)
+
+        # ---------------- 诊断日志与问题反馈 ----------------
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("color:#3a2232;background:#3a2232")
+        lay.addWidget(sep)
+
+        diag_title = QLabel("诊断与日志（问题反馈）")
+        diag_title.setStyleSheet("color:#ffa1d6;font-size:15px;font-weight:700")
+        lay.addWidget(diag_title)
+        diag_tip = QLabel("出错时请填写你发现的问题，再点「上传诊断日志」。"
+                          "日志仅在点击后收集，IP 只保留网段，配对码 / 用户名 / 路径 / 令牌会自动隐藏。")
+        diag_tip.setWordWrap(True)
+        diag_tip.setStyleSheet("color:#8a7580;font-size:11.5px")
+        lay.addWidget(diag_tip)
+
+        diag_note = QTextEdit()
+        diag_note.setPlaceholderText("描述你发现了什么错误，例如：有时进不去软件、设置页下滑不动、方向盘一卡一卡…")
+        diag_note.setFixedHeight(84)
+        diag_note.setStyleSheet("QTextEdit{background:#120b10;border:1px solid #452a39;"
+                                "border-radius:9px;color:#f8eef4;font-size:12px;padding:6px}")
+        lay.addWidget(diag_note)
+
+        diag_status = QLabel("")
+        diag_status.setWordWrap(True)
+        diag_status.setStyleSheet("color:#ffa1d6;font-size:12px")
+        lay.addWidget(diag_status)
+
+        def _build_diag() -> dict:
+            if diagnostics is None:
+                return {}
+            return diagnostics.build_report(
+                data_dir=self.srv.DATA_DIR, log_file=self.srv.LOG_FILE, hub=self.hub,
+                recent_events=list(self.srv.DIAG_EVENTS),
+                user_note=diag_note.toPlainText().strip()[:diagnostics.MAX_NOTE_LEN],
+            )
+
+        def _save_upload_url() -> str:
+            if diagnostics is None:
+                return ""
+            url = diag_url.text().strip()
+            try:
+                return diagnostics.set_upload_url(self.srv.DATA_DIR, url)
+            except ValueError as exc:
+                diag_status.setText(str(exc))
+                return ""
+
+        def _do_upload() -> None:
+            if diagnostics is None:
+                diag_status.setText("当前程序缺少诊断模块")
+                return
+            url = _save_upload_url()
+            if diag_status.text().startswith("上传地址必须"):
+                return
+            btn_upload.setEnabled(False)
+            diag_status.setText("正在脱敏收集并上传…")
+            report = _build_diag()
+            report["mobile"] = getattr(self.hub, "diag_mobile", None) or {}
+
+            def work() -> None:
+                try:
+                    res = diagnostics.upload_report(report, self.srv.DATA_DIR, url)
+                except Exception as exc:
+                    res = {"ok": False, "detail": "上传失败：%s" % (exc,)}
+                if not self._quitting:
+                    QTimer.singleShot(0, lambda: finish(res))
+
+            def finish(res: dict) -> None:
+                btn_upload.setEnabled(True)
+                diag_status.setText(res.get("detail") or "")
+                if res.get("ok"):
+                    QMessageBox.information(dlg, "诊断日志", "诊断报告已上传成功。")
+
+            threading.Thread(target=work, name="pw-diag-upload", daemon=True).start()
+
+        def _do_copy() -> None:
+            if diagnostics is None:
+                return
+            report = _build_diag()
+            report["mobile"] = getattr(self.hub, "diag_mobile", None) or {}
+            QApplication.clipboard().setText(diagnostics.format_report(report))
+            diag_status.setText("诊断摘要已复制到剪贴板，可直接粘贴到聊天或 Issue。")
+
+        def _do_export() -> None:
+            if diagnostics is None:
+                return
+            report = _build_diag()
+            report["mobile"] = getattr(self.hub, "diag_mobile", None) or {}
+            txt_path, _ = diagnostics.save_report(report, self.srv.DATA_DIR)
+            diag_status.setText("诊断报告已保存：\n" + str(txt_path))
+
+        def _do_issue() -> None:
+            if diagnostics is None:
+                return
+            _do_copy()
+            webbrowser.open(diagnostics.ISSUE_URL)
+
+        url_row = QHBoxLayout()
+        url_row.addWidget(QLabel("上传地址（可选）"))
+        diag_url = QLineEdit()
+        diag_url.setPlaceholderText("https://… 留空则只生成报告并复制，不联网发送")
+        try:
+            diag_url.setText(diagnostics.load_upload_url(self.srv.DATA_DIR) if diagnostics else "")
+        except Exception:
+            pass
+        diag_url.setStyleSheet("QLineEdit{background:#120b10;border:1px solid #452a39;border-radius:9px;"
+                               "color:#f8eef4;font-size:11.5px;padding:5px}")
+        url_row.addWidget(diag_url, 1)
+        lay.addLayout(url_row)
+
+        diag_row = QHBoxLayout()
+        btn_upload = QPushButton("上传诊断日志")
+        btn_upload.setObjectName("checkUpdBtn")
+        btn_upload.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_copy = QPushButton("复制诊断摘要")
+        btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_export = QPushButton("导出诊断包")
+        btn_export.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_issue = QPushButton("去 GitHub 反馈")
+        btn_issue.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_upload.clicked.connect(_do_upload)
+        btn_copy.clicked.connect(_do_copy)
+        btn_export.clicked.connect(_do_export)
+        btn_issue.clicked.connect(_do_issue)
+        for b in (btn_upload, btn_copy, btn_export, btn_issue):
+            diag_row.addWidget(b)
+        lay.addLayout(diag_row)
+
         dlg.exec()
 
     def _manual_check(self) -> None:

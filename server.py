@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections import deque
 from ctypes import wintypes
 from pathlib import Path
 
@@ -50,6 +51,15 @@ try:
     import ets2_keys
 except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
     ets2_keys = None
+
+try:
+    import diagnostics
+except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
+    diagnostics = None
+
+# 关键事件环形缓存：仅用于用户主动请求的诊断报告，不参与正常运行
+DIAG_EVENTS: deque[str] = deque(maxlen=80)
+_DIAG_EVENT_KEYS = ("FATAL", "失败", "异常", "恢复", "已连接", "已断开", "启动", "ViGEmBus", "遥测", "按键映射")
 
 APP_NAME = "Crystal Wheel"
 OLD_APP_NAMES = ("Phonewheel", "PocketWheel")
@@ -127,6 +137,11 @@ def load_or_create_pair(override: str = "") -> str:
 
 def log(msg: str) -> None:
     line = f"[{time.strftime('%H:%M:%S')}] {msg}"
+    try:
+        if any(k in msg for k in _DIAG_EVENT_KEYS):
+            DIAG_EVENTS.append(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"[:400])
+    except Exception:
+        pass
     try:
         if not FROZEN:
             print(line, flush=True)
@@ -1986,6 +2001,8 @@ class Hub:
         self.connected = False
         self.last_seen = 0.0
         self.phone_addr = ""
+        self.diag_mobile: dict = {}     # 最近一次手机端主动提交的诊断片段（仅用户点击时产生）
+        self.diag_user_note: str = ""   # 用户填写的错误描述
         self.gear = "N"             # 当前指令挡位（D/N/R）：gear_loop 按它与 gear_target 的差逐级拨
         self.gear_target = "N"      # 手机换挡滑块目标挡位：gear_loop 逐级点按升/降档键
         self.gear_actual = "N"      # 遥测读到的游戏真实挡位（无遥测时沿用上次）
@@ -2135,6 +2152,17 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
                         if hub.pad.set_keymap(data.get("map")):
                             log("按键映射已更新: " + ", ".join(
                                 f"{a}={k}" for a, k in sorted(hub.pad.keymap.items())))
+                        continue
+                    if data.get("type") == "diag":
+                        # 仅由手机端「上传诊断日志」按钮主动触发
+                        mob = data.get("data")
+                        if isinstance(mob, dict):
+                            hub.diag_mobile = dict(list(mob.items())[:40])
+                        note = str(data.get("user_note") or "")[:diagnostics.MAX_NOTE_LEN] if diagnostics else ""
+                        if note:
+                            hub.diag_user_note = note
+                        log("收到手机端诊断片段（用户主动提交）")
+                        await ws.send_json({"type": "diag_ack", "ok": True})
                         continue
                     with hub.pad_lock:
                         ok = hub.pad.apply(data)
@@ -2347,6 +2375,99 @@ async def ets2_keymap_handler(request: web.Request) -> web.StreamResponse:
     except Exception as exc:
         data = {"ok": False, "reason": "读取游戏按键失败：%s" % (exc,), "map": {}, "count": 0, "diff": {}}
     return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+
+# ---------------- 诊断与日志上报（仅用户主动点击时触发） ----------------
+def _diag_auth(request: web.Request) -> bool:
+    hub: Hub = request.app["hub"]
+    return (request.query.get("p") or "").strip().upper() == hub.pair
+
+
+def _diag_build(hub: Hub, mobile=None, user_note: str = "") -> dict:
+    if diagnostics is None:
+        return {}
+    return diagnostics.build_report(
+        data_dir=DATA_DIR, log_file=LOG_FILE, hub=hub,
+        recent_events=list(DIAG_EVENTS),
+        mobile=mobile if mobile is not None else (hub.diag_mobile or None),
+        user_note=user_note or getattr(hub, "diag_user_note", ""),
+    )
+
+
+async def diagnostics_post_handler(request: web.Request) -> web.StreamResponse:
+    """接收手机端诊断片段（含用户填写的错误描述），落盘前统一脱敏。"""
+    if not _diag_auth(request):
+        return web.json_response({"ok": False, "error": "配对码无效"}, status=403,
+                                 headers={"Cache-Control": "no-store"})
+    if diagnostics is None:
+        return web.json_response({"ok": False, "error": "缺少诊断模块"}, status=503,
+                                 headers={"Cache-Control": "no-store"})
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400,
+                                 headers={"Cache-Control": "no-store"})
+    if not isinstance(body, dict):
+        return web.json_response({"ok": False, "error": "请求格式错误"}, status=400,
+                                 headers={"Cache-Control": "no-store"})
+    hub: Hub = request.app["hub"]
+    mob = body.get("mobile")
+    note = str(body.get("user_note") or "")[:diagnostics.MAX_NOTE_LEN]
+    if isinstance(mob, dict):
+        hub.diag_mobile = dict(list(mob.items())[:40])
+    if note:
+        hub.diag_user_note = note
+    report = _diag_build(hub, mobile=hub.diag_mobile or None, user_note=note)
+    txt_path, _ = diagnostics.save_report(report, DATA_DIR)
+    log("已生成手机端诊断报告（用户主动提交，未自动上传）")
+    return web.json_response({
+        "ok": True, "report_id": txt_path.stem,
+        "upload_configured": bool(diagnostics.load_upload_url(DATA_DIR)),
+    }, headers={"Cache-Control": "no-store"})
+
+
+async def diagnostics_report_handler(request: web.Request) -> web.StreamResponse:
+    """返回脱敏后的诊断报告文本或 JSON，供手机端/桌面端复制与预览。"""
+    if not _diag_auth(request):
+        return web.json_response({"ok": False, "error": "配对码无效"}, status=403,
+                                 headers={"Cache-Control": "no-store"})
+    if diagnostics is None:
+        return web.json_response({"ok": False, "error": "缺少诊断模块"}, status=503,
+                                 headers={"Cache-Control": "no-store"})
+    hub: Hub = request.app["hub"]
+    note = (request.query.get("note") or "")[:diagnostics.MAX_NOTE_LEN]
+    report = _diag_build(hub, user_note=note)
+    if request.query.get("format") == "text":
+        return web.Response(text=diagnostics.format_report(report), content_type="text/plain",
+                            headers={"Cache-Control": "no-store"})
+    return web.json_response({
+        "ok": True, "report": report, "text": diagnostics.format_report(report),
+        "issue_url": diagnostics.ISSUE_URL,
+        "upload_configured": bool(diagnostics.load_upload_url(DATA_DIR)),
+    }, headers={"Cache-Control": "no-store"})
+
+
+async def diagnostics_upload_handler(request: web.Request) -> web.StreamResponse:
+    """用户确认后上传脱敏报告；未配置地址时只保存本地报告。"""
+    if not _diag_auth(request):
+        return web.json_response({"ok": False, "error": "配对码无效"}, status=403,
+                                 headers={"Cache-Control": "no-store"})
+    if diagnostics is None:
+        return web.json_response({"ok": False, "error": "缺少诊断模块"}, status=503,
+                                 headers={"Cache-Control": "no-store"})
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    hub: Hub = request.app["hub"]
+    report = _diag_build(hub, user_note=str(body.get("user_note") or "")[:diagnostics.MAX_NOTE_LEN])
+    result = await asyncio.to_thread(
+        diagnostics.upload_report, report, DATA_DIR, str(body.get("endpoint") or ""))
+    result["text"] = diagnostics.format_report(report)
+    result["issue_url"] = diagnostics.ISSUE_URL
+    return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 
 # ---------------- 电脑端面板（仅本机 127.0.0.1） ----------------
@@ -2628,6 +2749,9 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     https_app.router.add_get("/ws", ws_handler)
     https_app.router.add_get("/api/check-update", check_update_handler)
     https_app.router.add_get("/api/ets2-keymap", ets2_keymap_handler)
+    https_app.router.add_post("/api/diagnostics", diagnostics_post_handler)
+    https_app.router.add_get("/api/diagnostics/report", diagnostics_report_handler)
+    https_app.router.add_post("/api/diagnostics/upload", diagnostics_upload_handler)
     https_app.router.add_get("/favicon.ico", favicon)
     https_app.router.add_get("/{name}", web_handler)
 
