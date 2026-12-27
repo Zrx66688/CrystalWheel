@@ -1008,14 +1008,30 @@ function setupSafeSliders() {
     row.addEventListener('pointercancel', end);
     row.addEventListener('lostpointercapture', end);
   });
-  const body = document.querySelector('.set-body');
   // 统一检测 APK 环境：__PW_APK__ 由原生 onPageFinished 注入，可能晚于 boot()，
   // 因此必须在每次 touchstart 动态读取，不能只在初始化时判断一次。
   const isApkWebView = () => !!(window.__PW_APK__ ||
     (document.body && document.body.classList.contains('pw-apk')) ||
     (window.PW && typeof window.PW.sensorInfo === 'function'));
   if (isApkWebView()) document.body.classList.add('pw-apk');
-  if (body) {
+  // 所有弹层的滚动区统一纳入兜底：设置页滑不动时，用户打开的诊断弹层也可能被定制内核吞掉滚动。
+  // 原生观察通道只滚当前可见、且可滚动的那个 .sheet-body，保证不双滚。
+  window.__pwNeedNativeScroll = false;
+  window.__pwNativeScrollHandlers = [];
+  window.__pwNativeScroll = (dy) => {
+    if (!window.__pwNeedNativeScroll) return;
+    for (const h of window.__pwNativeScrollHandlers) {
+      const el = h.el;
+      const sheet = el.closest('.sheet');
+      if (sheet && sheet.classList.contains('hidden')) continue;
+      if (el.scrollHeight <= el.clientHeight + 2) continue;
+      el.scrollTop += dy;
+      window.__pwNativeScrollHits = (window.__pwNativeScrollHits || 0) + 1;
+      h.markScrolling();
+      return;
+    }
+  };
+  document.querySelectorAll('.sheet-body').forEach((body) => {
     let t = null;
     const markScrolling = () => {
       body.classList.add('scrolling');
@@ -1023,25 +1039,23 @@ function setupSafeSliders() {
       t = setTimeout(() => body.classList.remove('scrolling'), 140);
     };
     body.addEventListener('scroll', markScrolling, { passive: true });
-    // 跨机型统一滚动接管：不再依赖 touch-action:none 禁用原生滚动（一旦 JS 分支没命中
-    // 就会彻底滑不动）。始终保留原生滚动优先；若手指竖划而 scrollTop 纹丝不动，
+    // 跨机型统一滚动接管：始终保留原生滚动优先；若手指竖划而 scrollTop 纹丝不动，
     // 说明该 WebView 吞掉了嵌套滚动，则由非 passive 的 touchmove 立即接管 scrollTop。
     let tid = null, x0 = 0, y0 = 0, prevY = 0, startTop = 0, pendingAt = 0;
     let manual = false, veto = false, apkTouch = false;
-    // MIUI 等定制 WebView 若连 touchmove 都不派发给 DOM，由原生触摸观察通道补滚；
-    // 只要页面收到了 touchmove 就关闭该通道，绝不双滚。
-    window.__pwNeedNativeScroll = false;
-    window.__pwNativeScroll = (dy) => {
-      if (!window.__pwNeedNativeScroll || body.scrollHeight <= body.clientHeight + 2) return;
-      body.scrollTop += dy;
-      markScrolling();
-    };
+    window.__pwNativeScrollHandlers.push({ el: body, markScrolling });
     body.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) { tid = null; manual = false; veto = false; pendingAt = 0; window.__pwNeedNativeScroll = false; return; }
       const p = e.touches[0];
       tid = p.identifier; x0 = p.clientX; y0 = prevY = p.clientY;
       startTop = body.scrollTop; manual = false; veto = false; pendingAt = 0;
       apkTouch = isApkWebView();
+      // 输入框/选择器自身手势优先，避免干扰文本输入与选择
+      if (e.target && e.target.closest('textarea, input, select')) {
+        veto = true;
+        window.__pwNeedNativeScroll = false;
+        return;
+      }
       window.__pwNeedNativeScroll = true;
     }, { passive: true });
     body.addEventListener('touchmove', (e) => {
@@ -1053,7 +1067,7 @@ function setupSafeSliders() {
       if (!manual) {
         if (veto) return;
         if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { veto = true; return; }  // 横向手势交给滑轨
-        if (document.querySelector('.set-body .slider-row.slider-active')) { veto = true; return; }
+        if (document.querySelector('.sheet-body .slider-row.slider-active')) { veto = true; return; }
         if (Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }  // 原生滚动正常，不双滚
         if (body.scrollHeight <= body.clientHeight + 2) { veto = true; return; }
         const minDy = apkTouch ? 6 : 18;
@@ -1064,6 +1078,7 @@ function setupSafeSliders() {
         if (now - pendingAt < (apkTouch ? 16 : 40)) return;
         if (Math.abs(body.scrollTop - startTop) > 0.5) { veto = true; return; }
         manual = true;
+        window.__pwJsScrollHits = (window.__pwJsScrollHits || 0) + 1;
         body.scrollTop = startTop + (y0 - p.clientY);
         prevY = p.clientY;
         markScrolling();
@@ -1078,7 +1093,7 @@ function setupSafeSliders() {
     const endTouch = () => { tid = null; manual = false; veto = false; pendingAt = 0; window.__pwNeedNativeScroll = false; };
     body.addEventListener('touchend', endTouch, { passive: true });
     body.addEventListener('touchcancel', endTouch, { passive: true });
-  }
+  });
 }
 function onWebOrientation(e) {
   if (!(cfg.gyroLook || cfg.gyroSteer) || nativeGyroSeen || e.beta == null || e.gamma == null) return;
@@ -2872,6 +2887,19 @@ function diagCollectMobile() {
     gyro_web_calibrated: !!gyroWebBase,
     steer_mode: (cfg && cfg.steerMode) || 'wheel',
     gyro_look: !!(cfg && cfg.gyroLook),
+    scroll_probe: (() => {
+      const b = document.querySelector('.set-body');
+      if (!b) return null;
+      return {
+        apk_mark: !!window.__PW_APK__ || document.body.classList.contains('pw-apk'),
+        touch_action: getComputedStyle(b).touchAction,
+        scroll_height: b.scrollHeight, client_height: b.clientHeight,
+        scroll_top: Math.round(b.scrollTop),
+        native_scroll_hits: window.__pwNativeScrollHits || 0,
+        js_scroll_hits: window.__pwJsScrollHits || 0,
+        fallback_handlers: (window.__pwNativeScrollHandlers || []).length,
+      };
+    })(),
     errors: diagErrors.slice(-12),
     note: ($('diagNote') && $('diagNote').value.trim().slice(0, 1000)) || '',
   };
@@ -2888,6 +2916,10 @@ function diagRenderEnv() {
       (d.native_sensor_registered ? '（已注册）' : ''),
     'WebView：' + (d.webview_version || '未知') + ' · ' + d.ua.slice(0, 90),
     '陀螺仪：原生 ' + (d.gyro_native ? '支持' : '不支持') + ' · Web ' + (d.gyro_web_active ? '启用' : '关闭'),
+    '设置页滚动：' + (d.scroll_probe ?
+      d.scroll_probe.scroll_height + '/' + d.scroll_probe.client_height +
+      ' · touch-action ' + d.scroll_probe.touch_action +
+      ' · 原生兜底 ' + d.scroll_probe.native_scroll_hits + ' 次 / JS 接管 ' + d.scroll_probe.js_scroll_hits + ' 次' : '未知'),
     '最近异常：' + (d.errors.length ? d.errors.length + ' 条' : '无'),
   ];
   if (d.last_disconnect) lines.push('上次断连：' + d.last_disconnect);
@@ -3104,6 +3136,11 @@ function bindSettings() {
   if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', checkUpdates);
   const diagBtn = $('diagBtn');
   if (diagBtn) diagBtn.addEventListener('click', diagOpen);
+  // 零滚动直达：主界面顶栏与设置页头部常驻「诊断反馈」，设置页划不动也能直接上报手机端诊断
+  const diagTopBtn = $('diagTopBtn');
+  if (diagTopBtn) diagTopBtn.addEventListener('click', diagOpen);
+  const diagQuickBtn = $('diagQuickBtn');
+  if (diagQuickBtn) diagQuickBtn.addEventListener('click', diagOpen);
   const diagUploadBtn = $('diagUploadBtn');
   if (diagUploadBtn) diagUploadBtn.addEventListener('click', diagUpload);
   const diagCopyBtn = $('diagCopyBtn');
