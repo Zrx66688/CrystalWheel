@@ -26,7 +26,7 @@ ISSUE_URL = (
     "?labels=diagnostics&title=" + urllib.parse.quote("[诊断] 问题描述：")
 )
 APP_NAME = "Crystal Wheel"
-DEFAULT_TAG = "v2.1.0"
+DEFAULT_TAG = "v2.1.1"
 # 内置接收端：用户零配置即可一键上传脱敏诊断报告；如需关闭可在设置中把上传地址清空
 DEFAULT_UPLOAD_URL = "https://cw-diagnostics.app.workbuddy.host/api/diagnostics?sharecode=67NGZENCPO"
 MAX_NOTE_LEN = 1000
@@ -242,6 +242,9 @@ def build_report(
             "panel_port": getattr(hub, "panel_port", None),
             "url": redact(str(getattr(hub, "url", "")), pair),
             "pad_mode": getattr(hub, "pad_mode", ""),
+            "pad_index": int(getattr(getattr(hub, "pad", None), "di_index", 0) or 0),
+            "pad_token": str(getattr(getattr(hub, "ets2", None), "device_token", "") or ""),
+            "ets2_msg": str(getattr(hub, "ets2_msg", "") or ""),
             "notice": redact(str(getattr(hub, "notice", "")), pair),
             "connected": bool(getattr(hub, "ws", None)),
             "last_client": redact(str(getattr(hub, "last_client", "")), pair),
@@ -291,6 +294,8 @@ def format_report(report: dict) -> str:
         lines.append("[服务状态]")
         for k, label in (("ip", "主地址"), ("lan_ips", "候选地址"), ("https_port", "HTTPS 端口"),
                          ("panel_port", "面板端口"), ("pad_mode", "手柄模式"),
+                         ("pad_index", "虚拟手柄 XInput 槽位"), ("pad_token", "存档目标手柄"),
+                         ("ets2_msg", "欧卡2 切换状态"),
                          ("connected", "手机已连接"), ("notice", "环境提示")):
             if srv.get(k) not in (None, ""):
                 lines.append("  %s: %s" % (label, srv[k]))

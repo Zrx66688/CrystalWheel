@@ -1453,6 +1453,9 @@ class Ets2AutoSwitch:
     # 绑定为 XInput 手柄时，欧卡2 使用独立扳机轴 joy.rt / joy.lt（见 PAD_INPUTS）；
     # 绑定成 di8.'...' 时走 DirectInput 合并轴 joy.z。
     XINPUT_TOKEN = "xinput.xinput_gamepad_1"
+    # ViGEmBus 可按 XInput 1~4 号槽位分配虚拟手柄；系统已有实体/其他虚拟手柄时
+    # 本程序的手柄不一定是 1 号，存档必须跟随实际槽位（pad.get_index()）。
+    XINPUT_TOKENS = tuple("xinput.xinput_gamepad_%d" % i for i in range(1, 5))
 
     PAD_INPUTS = {
         "j_steer": "joy.x",
@@ -1528,10 +1531,15 @@ class Ets2AutoSwitch:
          re.compile(rb'derived\s*\(|joy\.b7|joy\.lt')),
     ]
 
-    def __init__(self, token: str) -> None:
+    def __init__(self, token: str, pad_index: int = 1) -> None:
         self.token = token or ""
-        self.device_token = self.XINPUT_TOKEN if self.token else ""
+        self.pad_index = max(0, min(4, int(pad_index or 0)))
+        self.device_token = (self.XINPUT_TOKENS[self.pad_index - 1]
+                             if self.token and self.pad_index > 0 else "")
+        # 识别全部 XInput 槽位：异常退出 / 换槽位 / 兼容模式切换后都能清理旧 token 残留；
+        # 写入仍严格只写本次 device_token，不会误改用户其他手柄。
         self._tokens = {t for t in (self.token, self.device_token) if t}
+        self._tokens.update(self.XINPUT_TOKENS)
         self.state_file = DATA_DIR / "ets2_autoswitch.json"
         self.orig: dict[str, str] = {}
         self.prof_orig: dict[str, dict[str, str]] = {}
@@ -1663,7 +1671,7 @@ class Ets2AutoSwitch:
 
     def _ensure_locked(self) -> str:
         files = find_ets2_controls_files()
-        if not self.token:
+        if not self.device_token:
             self.msg = "欧卡2：未识别到虚拟手柄，请在游戏里手动选择控制器"
             return self.msg
         if not files:
@@ -1720,9 +1728,10 @@ class Ets2AutoSwitch:
         if failed and not changed:
             self.msg = "欧卡2：自动切换失败（请检查存档文件权限）"
         elif running:
-            self.msg = "欧卡2：检测到游戏正在运行，请重启游戏后生效"
+            self.msg = ("欧卡2：检测到游戏正在运行，请重启游戏后生效（虚拟手柄 %s）"
+                        % self.device_token)
         else:
-            self.msg = "欧卡2：已自动切换到本程序虚拟手柄"
+            self.msg = ("欧卡2：已自动切换到本程序虚拟手柄（%s）" % self.device_token)
         return self.msg
 
     def restore(self) -> None:
@@ -2130,7 +2139,7 @@ class Hub:
             # 兼容模式：不创建虚拟手柄，也不改写 controls.sii；
             # 仅清理上次异常退出可能遗留的虚拟手柄设备名（恢复为原手柄）。
             try:
-                Ets2AutoSwitch("")
+                Ets2AutoSwitch("", 0)
             except Exception as exc:
                 log("清理欧卡2 手柄残留失败: %r" % (exc,))
             ver = str((self.beyondcab or {}).get("version") or "旧版")
@@ -2138,11 +2147,13 @@ class Hub:
             log("欧卡2 自动切换: " + self.ets2_msg)
             return
         token = getattr(self.pad, "di_token", "")
-        if not token:
-            self.ets2_msg = "欧卡2：未识别到虚拟手柄，请在游戏里手动选择控制器"
+        pad_index = getattr(self.pad, "di_index", 1)
+        if not token or not (1 <= int(pad_index or 0) <= 4):
+            self.ets2_msg = "欧卡2：未识别到虚拟手柄 XInput 槽位，请在游戏里手动选择控制器"
+            log("欧卡2 自动切换: " + self.ets2_msg)
             return
         try:
-            self.ets2 = Ets2AutoSwitch(token)
+            self.ets2 = Ets2AutoSwitch(token, pad_index)
             self.ets2_msg = self.ets2.ensure()
             log("欧卡2 自动切换: " + self.ets2_msg)
         except Exception as exc:
@@ -2179,7 +2190,7 @@ class Hub:
             token = getattr(new_pad, "di_token", "")
             if token:
                 try:
-                    self.ets2 = Ets2AutoSwitch(token)
+                    self.ets2 = Ets2AutoSwitch(token, getattr(new_pad, "di_index", 1))
                     self.ets2_msg = self.ets2.ensure()
                 except Exception as exc:
                     log("恢复后欧卡2 自动切换初始化失败: %r" % (exc,))
@@ -2222,7 +2233,7 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
     log(f"手机已连接: {hub.phone_addr}")
     try:
         await ws.send_json({"type": "hello", "ok": True, "pair": hub.pair, "mode": hub.pad_mode,
-                            "app": APP_NAME, "ver": "2.1.0"})
+                            "app": APP_NAME, "ver": "2.1.1"})
         async for msg in ws:
             if msg.type == WSMsgType.TEXT:
                 try:
@@ -2585,6 +2596,9 @@ async def diagnostics_network_handler(request: web.Request) -> web.StreamRespons
         "cert_days": cert_days,
         "discovery_ok": bool(getattr(hub, "discovery_ok", True)),
         "pad_mode": getattr(hub, "pad_mode", ""),
+        "pad_index": int(getattr(getattr(hub, "pad", None), "di_index", 0) or 0),
+        "pad_token": str(getattr(getattr(hub, "ets2", None), "device_token", "") or ""),
+        "ets2_msg": str(getattr(hub, "ets2_msg", "") or ""),
         "connected": bool(getattr(hub, "connected", False)),
         "phone_addr": getattr(hub, "phone_addr", ""),
         "vigem_bus": diagnostics._vigem_state() if diagnostics else "unknown",

@@ -3303,7 +3303,7 @@ async function checkUpdates() {
     if (detail) detail.textContent = d.detail || '';
     if (apk) apk.textContent = d.apk_hint || '';
     if (ver) {
-      ver.textContent = '当前版本 ' + (d.local_tag || 'v2.1.0');
+      ver.textContent = '当前版本 ' + (d.local_tag || 'v2.1.1');
       ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';
     }
   } catch (e) {
@@ -3537,6 +3537,8 @@ async function connDiagRefresh() {
       '证书 SAN：' + ((d.cert_san || []).join('、') || '未知') + '（剩余 ' + (d.cert_days || '?') + ' 天）',
       'UDP 自动发现：' + (d.discovery_ok === false ? '失败（需手动输入电脑地址）' : '正常'),
       '手柄模式：' + (d.pad_mode || '?') + ' · ViGEmBus：' + (d.vigem_bus || '?'),
+      '虚拟手柄槽位：XInput ' + (d.pad_index || '?') + ' · 存档目标：' + (d.pad_token || '无') +
+        (d.ets2_msg ? ' · ' + d.ets2_msg : ''),
       '欧卡2 转向线性：' + (d.ets2_steer && d.ets2_steer.file ?
         (d.ets2_steer.linear ? '已统一 1:1（' + d.ets2_steer.file + '）' : '未生效（需重启电脑端）') : '未检测到存档'),
       '手机连接：' + (d.connected ? '已连接' : '未连接') + (d.phone_addr ? '（' + d.phone_addr + '）' : ''),
