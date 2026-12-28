@@ -2222,7 +2222,7 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
     log(f"手机已连接: {hub.phone_addr}")
     try:
         await ws.send_json({"type": "hello", "ok": True, "pair": hub.pair, "mode": hub.pad_mode,
-                            "app": APP_NAME, "ver": "2.0.3"})
+                            "app": APP_NAME, "ver": "2.1.0"})
         async for msg in ws:
             if msg.type == WSMsgType.TEXT:
                 try:

@@ -338,6 +338,48 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
 }
 
+/* ---------- 通用确认弹窗（防止误触重置） ---------- */
+let confirmCb = null;
+let confirmInited = false;
+function initConfirmDialog() {
+  if (confirmInited) return;
+  const ov = $('confirmOverlay'), ok = $('confirmOk'), cancel = $('confirmCancel');
+  if (!ov || !ok || !cancel) return;
+  confirmInited = true;
+  const close = (accepted) => {
+    if (ov.classList.contains('hidden')) return;
+    ov.classList.add('hidden');
+    const cb = confirmCb;
+    confirmCb = null;
+    if (accepted && cb) {
+      try { cb(); } catch (e) { console.error(e); }
+    }
+  };
+  ok.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); close(true); });
+  cancel.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); close(false); });
+  ov.addEventListener('click', (e) => { if (e.target === ov) close(false); });
+  document.addEventListener('keydown', (e) => {
+    if (!ov.classList.contains('hidden') && (e.key === 'Escape' || e.key === 'Esc')) close(false);
+  });
+  // 防止在弹窗上滑动时穿透滚动背后的设置页
+  ov.addEventListener('touchmove', (e) => {
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+}
+function askConfirm(title, msg, okText, onOk) {
+  const ov = $('confirmOverlay');
+  if (!ov) { if (window.confirm(title + '\n' + msg)) { try { onOk(); } catch (e) { console.error(e); } } return; }
+  initConfirmDialog();
+  const t = $('confirmTitle'), m = $('confirmMsg'), ok = $('confirmOk'), cancel = $('confirmCancel');
+  if (t) t.textContent = title || '确认重置？';
+  if (m) m.textContent = msg || '';
+  if (ok) ok.textContent = okText || '确认重置';
+  confirmCb = onOk;
+  ov.classList.remove('hidden');
+  // 默认聚焦「取消」，避免误按回车二次确认
+  try { if (cancel) cancel.focus(); } catch (_) {}
+}
+
 /* ================= 配置 ================= */
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 function loadCfg() {
@@ -2429,7 +2471,11 @@ function setupLayoutEdit() {
   const bar = $('editBar');
   if (bar) {
     $('editDoneBtn').addEventListener('click', exitLayoutEdit);
-    $('editResetBtn').addEventListener('click', resetLayout);
+    $('editResetBtn').addEventListener('click', () => {
+      askConfirm('恢复默认按键布局？',
+        '按键顺序与空位设置会恢复默认，你拖放好的按键布局将丢失（键位映射与自定义按键保留）。',
+        '确认重置', resetLayout);
+    });
     $('editTrayBtn').addEventListener('click', () => {
       $('optionalTray').classList.toggle('hidden');
       renderOptionalTray();
@@ -3257,7 +3303,7 @@ async function checkUpdates() {
     if (detail) detail.textContent = d.detail || '';
     if (apk) apk.textContent = d.apk_hint || '';
     if (ver) {
-      ver.textContent = '当前版本 ' + (d.local_tag || 'v2.0.3');
+      ver.textContent = '当前版本 ' + (d.local_tag || 'v2.1.0');
       ver.dataset.url = d.release_url || 'https://github.com/Zrx66688/CrystalWheel/releases/latest';
     }
   } catch (e) {
@@ -3566,11 +3612,19 @@ function bindSettings() {
   const uiLayoutBtn = $('uiLayoutBtn');
   if (uiLayoutBtn) uiLayoutBtn.addEventListener('click', enterUiLayoutEdit);
   const uiLayoutResetBtn = $('uiLayoutResetBtn');
-  if (uiLayoutResetBtn) uiLayoutResetBtn.addEventListener('click', resetUiLayout);
+  if (uiLayoutResetBtn) uiLayoutResetBtn.addEventListener('click', () => {
+    askConfirm('恢复默认界面布局？',
+      '顶部栏、方向盘、仪表盘、按键、视野、换挡、踏板等所有模块的位置与大小都会恢复默认，当前自定义布局将丢失。',
+      '确认重置', resetUiLayout);
+  });
   const uiEditDone = $('uiEditDone');
   if (uiEditDone) uiEditDone.addEventListener('click', () => { exitUiLayoutEdit(true); toast('界面布局已保存'); });
   const uiEditReset = $('uiEditReset');
-  if (uiEditReset) uiEditReset.addEventListener('click', resetUiLayout);
+  if (uiEditReset) uiEditReset.addEventListener('click', () => {
+    askConfirm('恢复默认界面布局？',
+      '所有模块的位置与大小都会恢复默认，当前自定义布局将丢失。',
+      '确认重置', resetUiLayout);
+  });
   const donateBtn = $('donateBtn');
   if (donateBtn) donateBtn.addEventListener('click', () => openSheet($('donateSheet')));
   $('mask').addEventListener('click', closeSheets);
@@ -3594,7 +3648,11 @@ function bindSettings() {
   const addCustomBtn = $('addCustom');
   if (addCustomBtn) addCustomBtn.addEventListener('click', addCustom);
   const resetKeysBtn = $('resetKeys');
-  if (resetKeysBtn) resetKeysBtn.addEventListener('click', resetKeymap);
+  if (resetKeysBtn) resetKeysBtn.addEventListener('click', () => {
+    askConfirm('恢复默认按键映射？',
+      '所有功能按键都会恢复为默认键位，你改过的键位将丢失（已添加的自定义按键会保留）。',
+      '确认重置', resetKeymap);
+  });
   const kpClose = $('kpClose');
   if (kpClose) kpClose.addEventListener('click', closeKeyPicker);
   const kpOverlay = $('keyPicker');
@@ -3866,6 +3924,11 @@ function bindSettings() {
   bindBgOpacity('uiOpacity', 'uiOpacity', 'uiOpacityVal', 30);
 
   $('resetCfg').addEventListener('click', () => {
+    askConfirm('恢复默认设置？',
+      '所有手感设置、界面布局、背景与透明度都会恢复默认，自定义背景图片也会清除（配对码保留）。',
+      '确认重置', doResetCfg);
+  });
+  function doResetCfg() {
     cfg = defaultCfg();
     wheelAngle = 0;
     gear = 'N'; gearManualUntil = 0; syncGearUI(false);
@@ -3884,7 +3947,7 @@ function bindSettings() {
     updateLookKnob(true);
     send(true);
     toast('已恢复默认设置');
-  });
+  }
   $('centerBtn').addEventListener('click', centerWheel);
 
   // 仅在原生 App 内显示：断开当前电脑，回到配对页重新搜索
@@ -3920,6 +3983,7 @@ function boot() {
   if (cfgMigrated) saveCfg();       // 旧配置迁移结果落盘，避免下次再读旧挡位
   applyTheme();
   applyBackground();
+  initConfirmDialog();
   buildGauge();
   buildWheel();
   buildPresets();
