@@ -13,6 +13,9 @@
 </head>
 <body>
 
+<!-- 自定义背景层（纯色 / 图片，位于界面之下，透明度由 --bg-opacity 控制） -->
+<div id="bgLayer" aria-hidden="true"></div>
+
 <!-- 竖屏提示 -->
 <div id="portraitHint">
   <div class="ph-icon">⟳</div>
@@ -21,7 +24,7 @@
 
 <!-- 主界面 -->
 <div id="app" class="hidden">
-  <header class="topbar">
+  <header class="topbar" data-uie="topbar" data-uie-label="顶部栏">
     <div class="conn wait" id="connBadge"><span class="dot"></span><span id="connText">连接中…</span></div>
     <div class="brand">CRYSTAL <b>WHEEL</b></div>
     <div class="top-right">
@@ -39,7 +42,7 @@
     <!-- 左下：方向盘上方四键（大灯/车道保持/喇叭/视角，与右侧视野板左右对称）+ 虚拟方向盘（左右两侧固定左/右转向灯） -->
     <section class="steer-col">
       <!-- 方向盘正上方四键：由 app.js 按 cfg.wheelKeys 动态渲染，可在「调整按键顺序」里与中央按键拖放互换 -->
-      <div class="wheel-keys" id="wheelKeys"></div>
+      <div class="wheel-keys" id="wheelKeys" data-uie="wheelKeys" data-uie-label="方向盘四键"></div>
       <!-- 陀螺仪转向模式：左侧刹车滑块停靠区（与右侧油门同尺寸，默认贴左屏幕边缘） -->
       <div class="pedal-dock" id="brakeDock">
         <div class="dock-inner" id="brakeDockInner">
@@ -51,7 +54,7 @@
           <div class="dock-slot" id="brakeSlot"></div>
         </div>
       </div>
-      <div class="wheel-wrap">
+      <div class="wheel-wrap" data-uie="wheel" data-uie-label="方向盘与转向灯">
         <button type="button" class="turn-btn left" data-btn="lb" data-mode="pulse" aria-label="左转灯" title="左转灯"><span class="turn-ico">◀</span><span class="turn-txt">左转灯</span></button>
         <div class="wheel" id="wheel" aria-label="虚拟方向盘">
         <svg class="wheel-svg" viewBox="0 0 240 240">
@@ -101,7 +104,7 @@
 
     <!-- 中央：车辆仪表盘 + 欧卡按键 -->
     <section class="dash" id="dash">
-      <div class="gauge-wrap" id="gaugeWrap">
+      <div class="gauge-wrap" id="gaugeWrap" data-uie="gauge" data-uie-label="中央仪表盘">
         <svg class="gauge" id="gauge" viewBox="0 0 440 262" preserveAspectRatio="xMidYMid meet"></svg>
         <div class="speed-readout">
           <div class="speed-num"><span id="spdNum">--</span><small>km/h</small></div>
@@ -116,13 +119,13 @@
         </div>
       </div>
 
-      <div class="rpm-row">
+      <div class="rpm-row" data-uie="rpm" data-uie-label="转速条">
         <span class="rpm-k">转速</span>
         <div class="rpm-bar"><i id="rpmBar"></i></div>
         <span class="rpm-v"><b id="rpmNum">--</b><small>rpm</small></span>
       </div>
 
-      <div class="tiles">
+      <div class="tiles" data-uie="tiles" data-uie-label="信息卡片">
         <div class="tile" id="tileCruise">
           <span class="t-k">定速巡航</span>
           <div class="t-v"><b id="cruiseVal">--</b><small id="cruiseUnit"></small></div>
@@ -141,19 +144,19 @@
         </div>
       </div>
 
-      <div class="dash-foot">
+      <div class="dash-foot" data-uie="dashFoot" data-uie-label="仪表状态栏">
         <span id="teleState" class="ctrl-state">仪表：等待游戏</span>
         <button id="centerBtn" class="mini">方向盘回正</button>
       </div>
 
       <!-- 功能按钮（由 app.js 按顺序动态渲染：6 个内置功能键 + 自定义按键 + 2 个自定义空位（默认最末），固定两行） -->
-      <div class="actions" id="actions"></div>
+      <div class="actions" id="actions" data-uie="actions" data-uie-label="功能按键区"></div>
     </section>
 
     <!-- 右下：视野操控（横跨刹车 + 油门上方）→ 刹车 / 换挡 → 油门 -->
     <div class="pedals" id="pedals">
       <!-- 视野操控：手指拖动 → 右摇杆绝对视角，松手按设定速度平滑回正 -->
-      <div class="look" id="lookPad" aria-label="视野操控">
+      <div class="look" id="lookPad" data-uie="look" data-uie-label="视野操控" aria-label="视野操控">
         <div class="look-head">
           <span class="look-name">视野</span>
           <button type="button" class="gyro-cal hidden" id="lookCalBtn" title="以当前姿态校准视野">校准</button>
@@ -165,7 +168,7 @@
       </div>
 
       <!-- 定速巡航加减速（挡位左侧）：Page Up 加速 / Page Down 减速 -->
-      <div class="cc" id="cruiseCtl" aria-label="定速巡航加减速">
+      <div class="cc" id="cruiseCtl" data-uie="cruise" data-uie-label="定速巡航加减速" aria-label="定速巡航加减速">
         <div class="cc-title">定速巡航</div>
         <div class="cc-btns">
           <button class="cc-btn" type="button" data-key="cruisedown" data-mode="pulse"><span class="cc-ico">－</span><span class="cc-k" data-k="cruisedown">PgDn</span></button>
@@ -173,7 +176,7 @@
         </div>
       </div>
 
-      <div class="pedal brake" id="brake">
+      <div class="pedal brake" id="brake" data-uie="brake" data-uie-label="刹车">
         <div class="pedal-fill"></div>
         <div class="pedal-head"><span class="pedal-name">刹车</span><span class="pedal-key">LT</span></div>
         <div class="pedal-mid">
@@ -183,7 +186,7 @@
       </div>
 
       <!-- 换挡磁吸滑块：D 前进 / N 空挡 / R 倒挡（油门正上方） -->
-      <div class="gear" id="gear" aria-label="换挡 D/N/R">
+      <div class="gear" id="gear" data-uie="gear" data-uie-label="换挡滑块" aria-label="换挡 D/N/R">
         <div class="gear-track" id="gearTrack">
           <span class="gear-opt" data-g="D">D</span>
           <span class="gear-opt" data-g="N">N</span>
@@ -196,7 +199,7 @@
         <button type="button" class="turn-btn gyro-turn right" data-btn="rb" data-mode="pulse" aria-label="右转灯" title="右转灯"><span class="turn-ico">▶</span><span class="turn-txt">右转灯</span></button>
       </div>
 
-      <div class="pedal throttle" id="throttle">
+      <div class="pedal throttle" id="throttle" data-uie="throttle" data-uie-label="油门">
         <div class="pedal-fill"></div>
         <div class="pedal-head"><span class="pedal-name">油门</span><span class="pedal-key">RT</span></div>
         <div class="pedal-mid">
@@ -206,6 +209,40 @@
       </div>
     </div>
   </main>
+</div>
+
+<!-- 界面布局编辑条：贴屏幕上边缘，含模块选择、精细调节开关与滑块 -->
+<div id="uiEditBar" class="ui-edit-bar hidden">
+  <div class="uie-bar-row">
+    <span class="uie-tip">编辑：<b id="uiFineName">先点选一个模块</b></span>
+    <select id="uiTargetSel" class="uie-target" aria-label="选择要调整的界面模块" title="选择要调整的模块"></select>
+    <button id="uiFineToggle" type="button" class="head-btn uie-fine-toggle" aria-expanded="false" aria-controls="uiFinePanel">精细调节 ▾</button>
+    <button id="uiEditReset" type="button" class="head-btn">重置</button>
+    <button id="uiEditDone" type="button" class="head-btn uie-done">完成</button>
+  </div>
+  <div id="uiFinePanel" class="uie-fine hidden">
+    <div class="uie-fine-row">
+      <span class="uie-fine-lbl">左右</span>
+      <button type="button" class="uie-nudge" data-uie-field="x" data-dir="-1" aria-label="向左微调">◀</button>
+      <input type="range" id="uiFineX" min="-0.45" max="0.45" step="0.001" value="0" aria-label="左右位置">
+      <button type="button" class="uie-nudge" data-uie-field="x" data-dir="1" aria-label="向右微调">▶</button>
+      <span class="uie-fine-val" id="uiFineXVal">0px</span>
+    </div>
+    <div class="uie-fine-row">
+      <span class="uie-fine-lbl">上下</span>
+      <button type="button" class="uie-nudge" data-uie-field="y" data-dir="-1" aria-label="向上微调">▲</button>
+      <input type="range" id="uiFineY" min="-0.45" max="0.45" step="0.001" value="0" aria-label="上下位置">
+      <button type="button" class="uie-nudge" data-uie-field="y" data-dir="1" aria-label="向下微调">▼</button>
+      <span class="uie-fine-val" id="uiFineYVal">0px</span>
+    </div>
+    <div class="uie-fine-row">
+      <span class="uie-fine-lbl">大小</span>
+      <button type="button" class="uie-nudge" data-uie-field="s" data-dir="-1" aria-label="缩小">－</button>
+      <input type="range" id="uiFineS" min="0.55" max="2" step="0.01" value="1" aria-label="大小">
+      <button type="button" class="uie-nudge" data-uie-field="s" data-dir="1" aria-label="放大">＋</button>
+      <span class="uie-fine-val" id="uiFineSVal">1.00×</span>
+    </div>
+  </div>
 </div>
 
 <!-- 抽屉遮罩 -->
@@ -227,6 +264,8 @@
   <div class="sheet-head">
     <div class="sheet-title"><h3>手感设置</h3><span class="sheet-sub">调整即时生效 · 自动保存在本机 · 滑轨需横向拖动</span></div>
     <div class="sheet-head-r">
+      <button id="setScrollUp" type="button" class="head-btn page-btn" title="上翻一页（无需滑动）" aria-label="设置页上翻一页">▲</button>
+      <button id="setScrollDown" type="button" class="head-btn page-btn" title="下翻一页（无需滑动）" aria-label="设置页下翻一页">▼</button>
       <button id="diagQuickBtn" type="button" class="head-btn" title="设置页滑不动时可直接从这里上传手机诊断日志">诊断反馈</button>
       <button id="tutorialBtn" type="button" class="head-btn">使用教程</button>
       <button class="sheet-close" data-close>关闭</button>
@@ -285,6 +324,13 @@
         <label><span>踏板曲线</span><span class="val"><b id="pedalCurveVal">1.00</b></span></label>
         <input type="range" id="pedalCurve" min="0.6" max="2" step="0.05" value="1">
       </div>
+      <div class="gear-key-row">
+        <span class="gk-label">升档键</span>
+        <button type="button" class="key-pill" id="gearUpKeyBtn" title="点一下改成欧卡2里实际的升档键">RShift</button>
+        <span class="gk-label">降档键</span>
+        <button type="button" class="key-pill" id="gearDownKeyBtn" title="点一下改成欧卡2里实际的降档键">RCtrl</button>
+      </div>
+      <div class="set-link-sub">换挡滑块（D / N / R）自动按下这两个键盘键 · 点按钮可切换成欧卡2里实际绑定的升 / 降档键</div>
     </div>
     <div class="set-group">
       <div class="set-title">界面配色</div>
@@ -293,6 +339,43 @@
         <label class="color-pick"><span>主色</span><input type="color" id="accentPick" value="#ffa1d6"></label>
         <label class="color-pick"><span>辅色</span><input type="color" id="accent2Pick" value="#c3b1ff"></label>
       </div>
+    </div>
+    <div class="set-group">
+      <div class="set-title">背景与透明度</div>
+      <div class="seg bg-mode" id="bgModeSeg" aria-label="背景模式">
+        <button type="button" data-bg="theme">主题</button>
+        <button type="button" data-bg="color">纯色</button>
+        <button type="button" data-bg="image">图片</button>
+      </div>
+      <div class="bg-row" id="bgColorRow">
+        <label class="color-pick bg-color-pick"><span>背景颜色</span><input type="color" id="bgColorPick" value="#140d11"></label>
+      </div>
+      <div class="bg-row" id="bgImageRow">
+        <button type="button" class="set-link-btn" id="bgPickBtn"><span>选择背景图片</span><b>🖼</b></button>
+        <input type="file" id="bgFile" accept="image/*" class="hidden">
+        <div class="bg-thumb-wrap hidden" id="bgThumbWrap">
+          <img id="bgThumb" alt="背景预览">
+          <div class="bg-thumb-info">
+            <span id="bgImgName">背景图片</span>
+            <button type="button" class="ghost-btn small" id="bgClearBtn">移除图片</button>
+          </div>
+        </div>
+      </div>
+      <div class="slider-row" id="bgOpacityRow">
+        <label><span>背景不透明度</span><span class="val"><b id="bgOpacityVal">100</b>%</span></label>
+        <input type="range" id="bgOpacity" min="0" max="100" step="5" value="100">
+      </div>
+      <div class="slider-row">
+        <label><span>界面不透明度</span><span class="val"><b id="uiOpacityVal">100</b>%</span></label>
+        <input type="range" id="uiOpacity" min="30" max="100" step="5" value="100">
+      </div>
+      <div class="set-link-sub">背景支持纯色或本机图片（自动压缩保存在本机，不上传）；界面不透明度只影响驾驶界面模块，设置面板保持清晰</div>
+    </div>
+    <div class="set-group">
+      <div class="set-title">界面布局</div>
+      <button id="uiLayoutBtn" type="button" class="set-link-btn"><span>调整界面位置与大小</span><b>✥</b></button>
+      <button id="uiLayoutResetBtn" type="button" class="set-link-btn"><span>恢复默认布局</span><b>↺</b></button>
+      <div class="set-link-sub">顶部栏、方向盘、仪表盘、按键、视野、换挡、踏板…每一块都可拖动 / 缩放，顶部还可展开滑块精细微调，自动保存</div>
     </div>
     </div>
 
@@ -400,7 +483,7 @@
         <ul class="tut-list two">
           <li><b>转向</b>：左下角方向盘，手指按住绕圆心转；屏幕盘与游戏转向严格 1:1 线性（默认总角度 1080°，即转 540° 满舵，可调），松手回正。若驾驶室方向盘视觉转角想与手机一致，请在欧卡2「选项 → 游戏玩法 → 转向动画范围」设为与手机总角度相同（如 1080°）；该项只影响动画圈数，不影响实际转向手感。</li>
           <li><b>刹车 / 油门</b>：右下两列踏板，按住位置即开度，向上滑线性到 100%，松手归零。</li>
-          <li><b>换挡</b>：油门上方滑块，上 D / 中 N / 下 R（右 Shift 升档 / 右 Ctrl 降档）；打开软件默认 N 空挡，并与游戏内实际挡位自动同步。</li>
+          <li><b>换挡</b>：油门上方滑块，上 D / 中 N / 下 R（右 Shift 升档 / 右 Ctrl 降档）；打开软件默认 N 空挡，并与游戏内实际挡位自动同步。可在「设置 → 踏板 / 换挡」里点<b>升档键 / 降档键</b>按钮，把换挡对应的键盘按键改成欧卡2里实际绑定的键。</li>
           <li><b>定速巡航</b>：挡位左侧 － / ＋（Page Down / Page Up，长按连发）。</li>
           <li><b>视野</b>：刹车与油门上方的触控板，按住往哪拖视线就往哪转（右摇杆绝对视角），松手按设定速度平滑回正。</li>
           <li><b>仪表盘</b>：中央显示时速、转速、定速巡航、限速、油量续航；超过限速时时速表周围亮起红色呼吸光晕；欧卡2 不提供车道保持数据。</li>
@@ -423,6 +506,8 @@
           <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
           <li><b>按键映射</b>：设置 → 功能按键，可把每个功能改成任意键盘键（字母 / 数字 / 方向键 / F1–F12 / 小键盘等）；主界面两个空位可自定义名字和按键；也可添加自定义文字按键（点按或按住）。</li>
           <li><b>按键位置</b>：设置 → 功能按键 → 右侧「按键位置」里点「调整按键顺序」，回到主界面后按住任意按键滑到另一个按键上即可交换位置（方向盘上方四键与中央按键互通），也可从「备选按键」拖入挂车连接、交互等；小屏设备会自动收起次要按键，配置不会丢失。</li>
+          <li><b>界面布局</b>：设置 → 界面布局 →「调整界面位置与大小」，<b>顶部栏、方向盘四键、方向盘与转向灯、中央仪表盘、转速条、信息卡片、仪表状态栏、功能按键区、视野操控、定速巡航、换挡、刹车、油门</b>每一块都能点选后拖动改位置、拖右下角圆点改大小；屏幕正上方贴边会显示编辑条，点模块名称下拉可精确选块，展开「精细调节」后可用左右 / 上下 / 大小滑块和 ◀▶▲▼＋－ 微调按键逐格调整，点「完成」保存、「重置」恢复默认。布局按屏幕比例记住，换分辨率或横竖屏都不会错位；陀螺仪转向模式会临时切回方向盘模式便于调整，完成后自动恢复。</li>
+          <li><b>背景与透明度</b>：设置 → 背景与透明度，可选「主题 / 纯色 / 图片」；纯色可自由取色，图片支持 JPG / PNG / WebP（自动压缩并只保存在本机，不上传）。下方两个滑块分别调整背景不透明度与界面不透明度（界面只影响驾驶模块，设置面板保持清晰），可一键恢复默认。</li>
           <li><b>检查更新</b>：设置 → 软件更新 → 检查更新。仅发布新 Release 时电脑端启动会自动提醒；同一 Release 内原地更新安装包时不会启动弹窗，需手动点检查更新，并会提示手机 APK 是否需要重装。</li>
           <li><b>上传诊断日志</b>：主界面右上角与设置页右上角都有「诊断反馈」按钮，点一下即可打开（无需滚动设置页）。遇到问题时先填写「问题描述」，建议勾选「附带当前手机画面截图」，再点击上传；报告包含脱敏后的电脑端日志、ViGEmBus 状态、手机 WebView / 陀螺仪 / 断连信息，IP 只保留网段，配对码、用户名、路径与令牌自动隐藏。默认不会自动上传，也可一键复制摘要或去 GitHub Issue 反馈。</li>
         </ul>

@@ -3,6 +3,7 @@ package com.pocketwheel.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.view.PixelCopy;
@@ -33,6 +34,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.ValueCallback;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -82,6 +84,8 @@ public class MainActivity extends Activity {
     private AlertDialog errorDialog = null;
     private Runnable altTimeout = null;
     private List<String> lastDiscoveredAlts = new ArrayList<>();
+    private ValueCallback<Uri[]> fileChooserCallback = null;
+    private static final int REQ_FILE_CHOOSER = 7301;
 
     // 陀螺仪兜底：WebView 若没有派发 deviceorientation 事件，直接读取系统旋转矢量传感器
     private SensorManager sensorMgr;
@@ -161,7 +165,26 @@ public class MainActivity extends Activity {
             return false;
         });
         web.addJavascriptInterface(new Bridge(), "PW");
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                // 设置页「选择背景图片」需要原生文件选择器；旧实现仅 new WebChromeClient() 在 APK 内点不动
+                if (fileChooserCallback != null) {
+                    try { fileChooserCallback.onReceiveValue(null); } catch (Exception ignored) {}
+                    fileChooserCallback = null;
+                }
+                fileChooserCallback = callback;
+                try {
+                    Intent intent = params.createIntent();
+                    startActivityForResult(intent, REQ_FILE_CHOOSER);
+                    return true;
+                } catch (Exception e) {
+                    fileChooserCallback = null;
+                    Log.w(TAG, "file chooser failed: " + e);
+                    return false;
+                }
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
@@ -881,6 +904,28 @@ public class MainActivity extends Activity {
             }
         }
         applyFullscreen();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE_CHOOSER) {
+            if (fileChooserCallback != null) {
+                Uri[] result = null;
+                if (resultCode == Activity.RESULT_OK && data != null) {
+                    if (data.getClipData() != null) {
+                        int n = data.getClipData().getItemCount();
+                        result = new Uri[n];
+                        for (int i = 0; i < n; i++) result[i] = data.getClipData().getItemAt(i).getUri();
+                    } else if (data.getData() != null) {
+                        result = new Uri[]{data.getData()};
+                    }
+                }
+                try { fileChooserCallback.onReceiveValue(result); } catch (Exception ignored) {}
+                fileChooserCallback = null;
+            }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override

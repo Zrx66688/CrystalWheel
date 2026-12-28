@@ -185,6 +185,41 @@ function normalizeSlotLabels(raw) {
   }
   return out;
 }
+/* ================= 界面自由布局（位置 + 缩放）配置 ================= */
+// 每一块 UI 都能独立改位置与大小；顺序即顶部选择器顺序
+const UIE_KEYS = ['topbar', 'wheelKeys', 'wheel', 'gauge', 'rpm', 'tiles', 'dashFoot', 'actions', 'look', 'cruise', 'gear', 'brake', 'throttle'];
+const UIE_SELECT = {
+  topbar: '.topbar', wheelKeys: '#wheelKeys', wheel: '.wheel-wrap',
+  gauge: '#gaugeWrap', rpm: '.rpm-row', tiles: '.tiles', dashFoot: '.dash-foot',
+  actions: '#actions', look: '#lookPad', cruise: '#cruiseCtl', gear: '#gear',
+  brake: '#brake', throttle: '#throttle',
+};
+const UIE_LABELS = {
+  topbar: '顶部栏', wheelKeys: '方向盘四键', wheel: '方向盘与转向灯',
+  gauge: '中央仪表盘', rpm: '转速条', tiles: '信息卡片', dashFoot: '仪表状态栏',
+  actions: '功能按键区', look: '视野操控', cruise: '定速巡航加减速',
+  gear: '换挡滑块', brake: '刹车踏板', throttle: '油门踏板',
+};
+const UIE_XY_MAX = 0.45, UIE_S_MIN = 0.55, UIE_S_MAX = 2.0;
+function defaultUiLayout() {
+  const o = {};
+  UIE_KEYS.forEach((k) => { o[k] = { x: 0, y: 0, s: 1 }; });
+  return o;
+}
+function normalizeUiLayout(raw) {
+  const out = defaultUiLayout();
+  if (!raw || typeof raw !== 'object') return out;
+  UIE_KEYS.forEach((k) => {
+    const v = raw[k];
+    if (!v || typeof v !== 'object') return;
+    out[k] = {
+      x: +clamp(+v.x || 0, -UIE_XY_MAX, UIE_XY_MAX).toFixed(4),
+      y: +clamp(+v.y || 0, -UIE_XY_MAX, UIE_XY_MAX).toFixed(4),
+      s: +clamp(+v.s || 1, UIE_S_MIN, UIE_S_MAX).toFixed(3),
+    };
+  });
+  return out;
+}
 function defaultActionOrder(custom) {
   // 自定义按键排在内置键之后、两个空位之前；空位始终默认最末
   const base = ACTION_ORDER_DEFAULT.filter((id) => SLOT_IDS.indexOf(id) < 0);
@@ -258,7 +293,7 @@ function normalizeActionOrder(raw, custom, wheelKeys, candidates) {
 function defaultCfg() {
   return Object.assign({}, DEFAULT_CFG, {
     keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], candidates: [], slotLabels: ['', ''],
-    wheelKeys: WHEEL_KEYS.slice(), actionOrder: defaultActionOrder([])
+    wheelKeys: WHEEL_KEYS.slice(), actionOrder: defaultActionOrder([]), uiLayout: defaultUiLayout()
   });
 }
 
@@ -267,6 +302,8 @@ const DEFAULT_CFG = {
   // 可变转向比：低速 1.0 保持 1:1 线性，高速平滑升到 varMax（转向比越大，同样转角输出越小、越稳）
   varRatio: true, varMax: 1.6,
   accent: '#ffa1d6', accent2: '#c3b1ff', theme: 'sakura', gear: 'N', gearInit: true,
+  // 自定义背景（theme 主题 / color 纯色 / image 本机图片）与背景、界面透明度
+  bgMode: 'theme', bgColor: '#140d11', bgOpacity: 1, uiOpacity: 1, bgImageName: '',
   // 视野操控（右上方触控板 + 可选手机陀螺仪）
   lookSens: 1.4, lookBack: 1, lookFlipX: false, lookFlipY: false,
   gyroLook: false, gyroSens: 1.0,
@@ -274,11 +311,14 @@ const DEFAULT_CFG = {
   steerMode: 'wheel', gyroSteer: false, gyroSteerSens: 1.0,
   // 陀螺仪转向下踏板距屏幕边缘的水平距离（px，0=贴边，驾驶时可随时调）
   brakeX: 0, thrX: 0,
+  // 界面自由布局：方向盘 / 仪表盘 / 刹车 / 油门 各自的位置（屏幕宽高比例）与缩放
+  uiLayout: defaultUiLayout(),
   // 功能按键映射（动作 id → 键盘键 id）、自定义按键、用户新增备选按键、空位名字、方向盘上方与中央按键布局
   keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], candidates: [], slotLabels: ['', ''],
   wheelKeys: WHEEL_KEYS.slice(), actionOrder: ACTION_ORDER_DEFAULT.slice()
 };
 const CFG_KEY = 'pw.cfg.v5';
+const BG_IMG_KEY = 'pw.bgimg.v1';   // 自定义背景图单独存放，避免每次保存设置都序列化大图
 const PAIR_KEY = 'pw.pair';
 const TUT_KEY = 'pw.tut.seen.v1';   // 首次进入自动弹一次教程（App 内同时写入原生标记，跨配对页 / 驾驶页共享）
 const GEAR_ORDER = ['D', 'N', 'R'];
@@ -287,6 +327,7 @@ const GEAR_ORDER = ['D', 'N', 'R'];
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const round3 = (v) => Math.round(v * 1000) / 1000;
+const round4 = (v) => Math.round(v * 10000) / 10000;
 let toastTimer = null;
 function toast(msg) {
   const t = $('toast');
@@ -323,11 +364,17 @@ function loadCfg() {
       c.gyroSteerSens = clamp(+c.gyroSteerSens || 1, 0.05, 3);
       c.brakeX = clamp(+c.brakeX || 0, 0, 140);
       c.thrX = clamp(+c.thrX || 0, 0, 140);
+      c.uiLayout = normalizeUiLayout(o.uiLayout);
       // 两者互斥：同时开启时以陀螺仪转向为准（用户最后一次保存的选择）
       if (c.gyroSteer) c.gyroLook = false;
       if (!HEX_RE.test(c.accent || '')) c.accent = DEFAULT_CFG.accent;
       if (!HEX_RE.test(c.accent2 || '')) c.accent2 = DEFAULT_CFG.accent2;
       if (!THEMES.some((t) => t.id === c.theme)) c.theme = 'custom';
+      c.bgMode = (c.bgMode === 'color' || c.bgMode === 'image') ? c.bgMode : 'theme';
+      if (!HEX_RE.test(c.bgColor || '')) c.bgColor = DEFAULT_CFG.bgColor;
+      c.bgOpacity = Number.isFinite(+c.bgOpacity) ? clamp(+c.bgOpacity, 0, 1) : 1;
+      c.uiOpacity = Number.isFinite(+c.uiOpacity) ? clamp(+c.uiOpacity, 0.3, 1) : 1;
+      c.bgImageName = String(c.bgImageName || '').slice(0, 60);
       // 旧配置首次升级：默认改为 N 空挡（之后尊重用户选择，并与游戏内挡位同步）
       if (!o.gearInit) { c.gear = 'N'; c.gearInit = true; cfgMigrated = true; }
       if (GEAR_ORDER.indexOf(c.gear) < 0) c.gear = 'N';
@@ -397,6 +444,118 @@ function applyTheme() {
   root.setProperty('--spoke-hl', P([92, 68, 88], 0.18));
   root.setProperty('--hub-stroke', P([64, 42, 58], 0.16));
   root.setProperty('--hub-ring', P([40, 28, 38], 0.08));
+}
+
+/* ================= 自定义背景与透明度 ================= */
+let bgImageData = '';
+try { bgImageData = localStorage.getItem(BG_IMG_KEY) || ''; } catch (_) {}
+function bgModeNorm() {
+  return (cfg.bgMode === 'color' || cfg.bgMode === 'image') ? cfg.bgMode : 'theme';
+}
+function applyBackground() {
+  const root = document.documentElement.style;
+  const layer = $('bgLayer');
+  const mode = bgModeNorm();
+  const bgOp = clamp(Number.isFinite(+cfg.bgOpacity) ? +cfg.bgOpacity : 1, 0, 1);
+  const uiOp = clamp(Number.isFinite(+cfg.uiOpacity) ? +cfg.uiOpacity : 1, 0.3, 1);
+  root.setProperty('--bg-opacity', String(bgOp));
+  root.setProperty('--ui-opacity', String(uiOp));
+  if (!layer) return;
+  layer.classList.remove('color', 'image');
+  layer.style.backgroundColor = '';
+  layer.style.backgroundImage = '';
+  if (mode === 'color' && HEX_RE.test(cfg.bgColor || '')) {
+    layer.style.display = 'block';
+    layer.style.backgroundColor = cfg.bgColor;
+    layer.classList.add('color');
+  } else if (mode === 'image' && bgImageData) {
+    layer.style.display = 'block';
+    layer.style.backgroundImage = 'url("' + bgImageData + '")';
+    layer.classList.add('image');
+  } else {
+    layer.style.display = 'none';
+  }
+}
+function syncBgSettingsUI() {
+  const mode = bgModeNorm();
+  document.querySelectorAll('#bgModeSeg button').forEach((b) => {
+    b.classList.toggle('on', b.getAttribute('data-bg') === mode);
+  });
+  const cp = $('bgColorPick');
+  if (cp) cp.value = HEX_RE.test(cfg.bgColor || '') ? cfg.bgColor : DEFAULT_CFG.bgColor;
+  const colorRow = $('bgColorRow');
+  if (colorRow) colorRow.classList.toggle('hidden', mode !== 'color');
+  const imgRow = $('bgImageRow');
+  if (imgRow) imgRow.classList.toggle('hidden', mode !== 'image');
+  const wrap = $('bgThumbWrap'), thumb = $('bgThumb'), nm = $('bgImgName');
+  if (wrap) wrap.classList.toggle('hidden', !bgImageData);
+  if (thumb) {
+    if (bgImageData) {
+      if (thumb.getAttribute('src') !== bgImageData) thumb.src = bgImageData;
+    } else {
+      thumb.removeAttribute('src');
+    }
+  }
+  if (nm) nm.textContent = bgImageData ? (cfg.bgImageName || '背景图片（已保存）') : '尚未选择图片';
+  const bo = $('bgOpacity'), bov = $('bgOpacityVal'), boRow = $('bgOpacityRow');
+  const boPct = Math.round(clamp(Number.isFinite(+cfg.bgOpacity) ? +cfg.bgOpacity : 1, 0, 1) * 100);
+  if (bo) bo.value = String(boPct);
+  if (bov) bov.textContent = String(boPct);
+  if (boRow) boRow.classList.toggle('off', mode === 'theme' || (mode === 'image' && !bgImageData));
+  const uo = $('uiOpacity'), uov = $('uiOpacityVal');
+  const uoPct = Math.round(clamp(Number.isFinite(+cfg.uiOpacity) ? +cfg.uiOpacity : 1, 0.3, 1) * 100);
+  if (uo) uo.value = String(uoPct);
+  if (uov) uov.textContent = String(uoPct);
+}
+function saveBgImageData(data, name) {
+  try {
+    if (data) localStorage.setItem(BG_IMG_KEY, data);
+    else localStorage.removeItem(BG_IMG_KEY);
+  } catch (_) {
+    toast('图片太大，无法保存到本机，请换一张小一点的图片');
+    return false;
+  }
+  bgImageData = data || '';
+  cfg.bgImageName = data ? String(name || '背景图片').slice(0, 60) : '';
+  if (data) cfg.bgMode = 'image';
+  else if (cfg.bgMode === 'image') cfg.bgMode = 'theme';
+  saveCfg();
+  applyBackground();
+  syncBgSettingsUI();
+  return true;
+}
+function pickBgFile(file) {
+  if (!file) return;
+  if (!/^image\//i.test(file.type || '')) { toast('请选择图片文件（JPG / PNG / WebP）'); return; }
+  if (file.size > 25 * 1024 * 1024) { toast('图片过大，请选择 25MB 以内的图片'); return; }
+  const reader = new FileReader();
+  reader.onerror = () => toast('读取图片失败，请重试');
+  reader.onload = () => {
+    const img = new Image();
+    img.onerror = () => toast('无法解析这张图片，请换一张');
+    img.onload = () => {
+      try {
+        const iw = img.naturalWidth || img.width || 1, ih = img.naturalHeight || img.height || 1;
+        const k = Math.min(1, 1600 / Math.max(iw, ih));
+        const cw = Math.max(1, Math.round(iw * k)), ch = Math.max(1, Math.round(ih * k));
+        const cv = document.createElement('canvas');
+        cv.width = cw; cv.height = ch;
+        const g = cv.getContext('2d');
+        if (!g) { toast('当前设备不支持处理图片'); return; }
+        g.fillStyle = '#0a0709';
+        g.fillRect(0, 0, cw, ch);
+        g.drawImage(img, 0, 0, cw, ch);
+        let data = cv.toDataURL('image/jpeg', 0.82);
+        if (data.length > 4200000) data = cv.toDataURL('image/jpeg', 0.66);
+        if (data.length > 4200000) { toast('图片压缩后仍过大，请换一张小一点的图片'); return; }
+        if (saveBgImageData(data, String(file.name || '背景图片'))) toast('背景图片已保存到本机');
+      } catch (_) {
+        toast('处理图片失败，请换一张试试');
+      }
+    };
+    img.src = String(reader.result || '');
+  };
+  reader.readAsDataURL(file);
 }
 
 /* ================= 配对码 ================= */
@@ -935,6 +1094,250 @@ function setupPedalEdit() {
   document.addEventListener('pointercancel', onEnd, true);
   document.addEventListener('lostpointercapture', onEnd, true);
 }
+/* ================= 界面自由布局：拖动模块改位置/大小 + 顶部贴边精细调节栏 ================= */
+let uiEdit = null;
+let uiEditPrevSteerMode = null;
+function uiBlockEl(key) {
+  const sel = UIE_SELECT[key];
+  return sel ? document.querySelector(sel) : null;
+}
+function applyUiLayout() {
+  if (!cfg.uiLayout) cfg.uiLayout = defaultUiLayout();
+  const W = window.innerWidth || 1, H = window.innerHeight || 1;
+  const root = document.documentElement.style;
+  let custom = false;
+  UIE_KEYS.forEach((k) => {
+    const it = cfg.uiLayout[k] || { x: 0, y: 0, s: 1 };
+    root.setProperty('--uie-' + k + '-x', ((+it.x || 0) * W).toFixed(1) + 'px');
+    root.setProperty('--uie-' + k + '-y', ((+it.y || 0) * H).toFixed(1) + 'px');
+    root.setProperty('--uie-' + k + '-s', String(+it.s || 1));
+    if (Math.abs(+it.x || 0) > 1e-4 || Math.abs(+it.y || 0) > 1e-4 || Math.abs((+it.s || 1) - 1) > 1e-3) custom = true;
+  });
+  document.body.classList.toggle('ui-custom', custom);
+}
+function uiFineSetText(id, text) {
+  const el = $(id);
+  if (el) el.textContent = text;
+}
+function syncUiFine() {
+  const key = uiEdit && uiEdit.sel;
+  const it = (key && cfg.uiLayout && cfg.uiLayout[key]) || { x: 0, y: 0, s: 1 };
+  const W = window.innerWidth || 1, H = window.innerHeight || 1;
+  const xEl = $('uiFineX'), yEl = $('uiFineY'), sEl = $('uiFineS');
+  const act = document.activeElement;
+  if (xEl && act !== xEl) xEl.value = String(+it.x || 0);
+  if (yEl && act !== yEl) yEl.value = String(+it.y || 0);
+  if (sEl && act !== sEl) sEl.value = String(+it.s || 1);
+  const px = (v, span) => {
+    const n = Math.round((+v || 0) * span);
+    return (n > 0 ? '+' : '') + n + 'px';
+  };
+  uiFineSetText('uiFineXVal', px(it.x, W));
+  uiFineSetText('uiFineYVal', px(it.y, H));
+  uiFineSetText('uiFineSVal', ((+it.s || 1).toFixed(2)) + '×');
+  uiFineSetText('uiFineName', key ? (UIE_LABELS[key] || key) : '先点选一个模块');
+  const sel = $('uiTargetSel');
+  if (sel && key && sel.value !== key) sel.value = key;
+}
+function selectUiBlock(key) {
+  if (!uiEdit || !cfg.uiLayout || !cfg.uiLayout[key]) return;
+  uiEdit.sel = key;
+  document.querySelectorAll('[data-uie].uie-sel').forEach((n) => n.classList.remove('uie-sel'));
+  const el = uiBlockEl(key);
+  if (el) el.classList.add('uie-sel');
+  syncUiFine();
+}
+function applyUiFineField(field, raw, commit) {
+  const key = uiEdit && uiEdit.sel;
+  if (!key || !cfg.uiLayout || !cfg.uiLayout[key]) return;
+  const it = cfg.uiLayout[key];
+  if (field === 's') {
+    it.s = +clamp(+raw || 1, UIE_S_MIN, UIE_S_MAX).toFixed(3);
+  } else {
+    it[field] = +clamp(+raw || 0, -UIE_XY_MAX, UIE_XY_MAX).toFixed(4);
+  }
+  applyUiLayout();
+  syncUiFine();
+  if (commit) saveCfg();
+}
+function toggleUiFine(force) {
+  const panel = $('uiFinePanel'), btn = $('uiFineToggle');
+  if (!panel || !btn) return;
+  const show = typeof force === 'boolean' ? force : panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !show);
+  btn.textContent = show ? '收起 ▴' : '精细调节 ▾';
+  btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+  if (show) syncUiFine();
+}
+function enterUiLayoutEdit() {
+  if (uiEdit) return;
+  if (typeof pedalEdit !== 'undefined' && pedalEdit) { try { exitPedalEdit(); } catch (_) {} }
+  closeSheets();
+  // 陀螺仪转向时方向盘隐藏、刹车停靠在左侧：编辑期间临时切回方向盘模式，退出后自动恢复
+  uiEditPrevSteerMode = cfg.gyroSteer ? 'gyro' : null;
+  if (uiEditPrevSteerMode) {
+    cfg.steerMode = 'wheel'; cfg.gyroSteer = false;
+    if (typeof syncGyroLook === 'function') syncGyroLook();
+    else if (typeof syncGyroSteerLayout === 'function') syncGyroSteerLayout();
+    send(true);
+  }
+  document.body.classList.add('ui-editing');
+  const bar = $('uiEditBar');
+  if (bar) bar.classList.remove('hidden');
+  toggleUiFine(false);
+  UIE_KEYS.forEach((k) => {
+    const el = uiBlockEl(k);
+    if (!el) return;
+    if (!el.hasAttribute('data-uie')) {
+      el.setAttribute('data-uie', k);
+      if (!el.hasAttribute('data-uie-label')) el.setAttribute('data-uie-label', UIE_LABELS[k] || k);
+    }
+    if (!el.querySelector('.uie-resize')) {
+      const h = document.createElement('span');
+      h.className = 'uie-resize';
+      h.setAttribute('aria-hidden', 'true');
+      h.textContent = '⤡';
+      el.appendChild(h);
+    }
+  });
+  uiEdit = { sel: '', key: '', pid: null, mode: '', el: null };
+  const def = (uiBlockEl('wheel') || uiBlockEl('gauge')) ? 'wheel' : UIE_KEYS[0];
+  selectUiBlock(def);
+  toast('点选任意模块拖动改位置 · 拖右下角圆点或展开顶部「精细调节」改大小');
+}
+function exitUiLayoutEdit(save) {
+  if (!uiEdit) return;
+  if (uiEdit.pid !== null) {
+    try { if (uiEdit.el) uiEdit.el.classList.remove('uie-active'); } catch (_) {}
+    if (uiEdit.el) { try { uiEdit.el.releasePointerCapture(uiEdit.pid); } catch (_) {} }
+  }
+  uiEdit = null;
+  document.body.classList.remove('ui-editing');
+  const bar = $('uiEditBar');
+  if (bar) bar.classList.add('hidden');
+  toggleUiFine(false);
+  document.querySelectorAll('.uie-resize').forEach((n) => n.remove());
+  document.querySelectorAll('[data-uie].uie-sel').forEach((n) => n.classList.remove('uie-sel'));
+  if (uiEditPrevSteerMode === 'gyro') {
+    cfg.steerMode = 'gyro'; cfg.gyroSteer = true; cfg.gyroLook = false;
+    if (typeof syncGyroLook === 'function') syncGyroLook();
+    else if (typeof syncGyroSteerLayout === 'function') syncGyroSteerLayout();
+    send(true);
+    try { syncSettingsUI(); } catch (_) {}
+  }
+  uiEditPrevSteerMode = null;
+  applyUiLayout();
+  if (save !== false) saveCfg();
+}
+function resetUiLayout() {
+  cfg.uiLayout = defaultUiLayout();
+  applyUiLayout();
+  if (uiEdit) syncUiFine();
+  saveCfg();
+  toast('界面布局已恢复默认');
+}
+function setupUiLayoutEdit() {
+  // 顶部下拉选择目标模块（元素被其他模块遮住时也能选到）
+  const targetSel = $('uiTargetSel');
+  if (targetSel && !targetSel.options.length) {
+    UIE_KEYS.forEach((k) => {
+      const o = document.createElement('option');
+      o.value = k;
+      o.textContent = UIE_LABELS[k] || k;
+      targetSel.appendChild(o);
+    });
+    targetSel.addEventListener('change', () => { selectUiBlock(targetSel.value); });
+  }
+  // 顶部精细调节栏：展开/收起
+  const fineToggle = $('uiFineToggle');
+  if (fineToggle) fineToggle.addEventListener('click', () => toggleUiFine());
+  // 三条滑块：左右 / 上下 / 大小
+  [['uiFineX', 'x'], ['uiFineY', 'y'], ['uiFineS', 's']].forEach(([id, field]) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('input', () => applyUiFineField(field, +el.value, false));
+    el.addEventListener('change', () => applyUiFineField(field, +el.value, true));
+  });
+  // 正负微调按钮（控制按键），每点一次按当前屏幕尺寸小幅移动/缩放
+  document.querySelectorAll('.uie-nudge').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!uiEdit || !uiEdit.sel) return;
+      const field = btn.getAttribute('data-uie-field');
+      const dir = +btn.getAttribute('data-dir') || 0;
+      const it = cfg.uiLayout && cfg.uiLayout[uiEdit.sel];
+      if (!it || !field) return;
+      const step = field === 's' ? 0.02 : 0.004;
+      applyUiFineField(field, (+it[field] || 0) + dir * step, true);
+    });
+  });
+  const onDown = (e) => {
+    if (!uiEdit || !document.body.classList.contains('ui-editing')) return;
+    if (uiEdit.pid !== null || e.button > 0) return;
+    const hit = e.target && e.target.closest ? e.target.closest('[data-uie]') : null;
+    if (!hit) return;
+    let el = hit, key = hit.getAttribute('data-uie');
+    // 兼容：万一某元素仍带旧 data-uie，映射到实际受控节点
+    if (!UIE_SELECT[key] || uiBlockEl(key) !== hit) {
+      const controlled = Object.keys(UIE_SELECT).find((k) => uiBlockEl(k) === hit || (uiBlockEl(k) && uiBlockEl(k).contains(hit)));
+      if (!controlled) return;
+      key = controlled;
+      el = uiBlockEl(key);
+    }
+    if (!key || !cfg.uiLayout || !cfg.uiLayout[key]) return;
+    e.preventDefault();
+    e.stopPropagation();
+    selectUiBlock(key);
+    const cur = cfg.uiLayout[key];
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const d0 = Math.hypot(e.clientX - cx, e.clientY - cy);
+    const isHandle = !!(e.target.closest && e.target.closest('.uie-resize'));
+    uiEdit = {
+      sel: key,
+      key,
+      pid: e.pointerId,
+      el,
+      mode: isHandle ? 'scale' : 'move',
+      x0: e.clientX, y0: e.clientY,
+      lx: +cur.x || 0, ly: +cur.y || 0, ls: +cur.s || 1,
+      cx, cy, d0: Math.max(24, d0),
+    };
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    el.classList.add('uie-active');
+  };
+  const onMove = (e) => {
+    if (!uiEdit || uiEdit.pid === null || e.pointerId !== uiEdit.pid || !uiEdit.key) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const it = cfg.uiLayout[uiEdit.key];
+    if (!it) return;
+    const W = window.innerWidth || 1, H = window.innerHeight || 1;
+    if (uiEdit.mode === 'move') {
+      it.x = +clamp(uiEdit.lx + (e.clientX - uiEdit.x0) / W, -UIE_XY_MAX, UIE_XY_MAX).toFixed(4);
+      it.y = +clamp(uiEdit.ly + (e.clientY - uiEdit.y0) / H, -UIE_XY_MAX, UIE_XY_MAX).toFixed(4);
+    } else {
+      const d = Math.hypot(e.clientX - uiEdit.cx, e.clientY - uiEdit.cy);
+      const ratio = Math.max(0.05, d / uiEdit.d0);
+      it.s = +clamp(uiEdit.ls * ratio, UIE_S_MIN, UIE_S_MAX).toFixed(3);
+    }
+    applyUiLayout();
+    syncUiFine();
+  };
+  const onEnd = (e) => {
+    if (!uiEdit || uiEdit.pid === null || e.pointerId !== uiEdit.pid) return;
+    try { if (uiEdit.el) uiEdit.el.classList.remove('uie-active'); } catch (_) {}
+    uiEdit.pid = null;
+    uiEdit.key = '';
+    uiEdit.mode = '';
+    uiEdit.el = null;
+    saveCfg();
+  };
+  document.addEventListener('pointerdown', onDown, true);
+  document.addEventListener('pointermove', onMove, true);
+  document.addEventListener('pointerup', onEnd, true);
+  document.addEventListener('pointercancel', onEnd, true);
+  document.addEventListener('lostpointercapture', onEnd, true);
+}
 /* 设置页滑轨防误触：竖向滑动交给页面滚动，触控仅横向拖动或长按后拖动才解锁；鼠标与键盘保持原样 */
 function setupSafeSliders() {
   document.querySelectorAll('.set-body .slider-row').forEach((row) => {
@@ -1050,8 +1453,9 @@ function setupSafeSliders() {
       tid = p.identifier; x0 = p.clientX; y0 = prevY = p.clientY;
       startTop = body.scrollTop; manual = false; veto = false; pendingAt = 0;
       apkTouch = isApkWebView();
-      // 输入框/选择器自身手势优先，避免干扰文本输入与选择
-      if (e.target && e.target.closest('textarea, input, select')) {
+      // 只有文本类输入框需要保留自身手势；复选框/下拉框/颜色选择/按钮不再一票否决，
+      // 否则手指恰好从这些控件起手时，原生滚动被控件吞掉、JS 又因 veto 不接管，整页划不动。
+      if (e.target && e.target.closest('textarea, input[type=text], input[type=number], input[type=search], input[type=password], input:not([type])')) {
         veto = true;
         window.__pwNeedNativeScroll = false;
         return;
@@ -2073,11 +2477,24 @@ function updateKeyLabelsOnStatic() {
 function setupActions() {
   renderLayout();
   setupLayoutEdit();
+  setupUiLayoutEdit();
+  applyUiLayout();
   document.querySelectorAll('.cc-btn, .turn-btn').forEach(bindActionBtn);
 }
 
 /* ================= 按键映射 / 自定义按键（设置面板） ================= */
 let kpAction = null, kpGroup = 'common';
+function syncGearKeyBtns() {
+  const up = $('gearUpKeyBtn'), dn = $('gearDownKeyBtn');
+  if (!up && !dn) return;
+  [['gearup', up, '升档'], ['geardown', dn, '降档']].forEach(([a, btn, label]) => {
+    if (!btn) return;
+    const kid = cfg.keymap[a] || DEFAULT_KEYMAP[a];
+    btn.textContent = keyShort(kid);
+    btn.title = '当前：' + keyLong(kid) + '（点一下改成欧卡2里实际的' + label + '键）';
+    btn.classList.toggle('mod', kid !== DEFAULT_KEYMAP[a]);
+  });
+}
 function updateKeySummary() {
   const el = $('keysSummary');
   if (!el) return;
@@ -2114,6 +2531,7 @@ function renderKeymapSheet() {
   });
   renderCustomList();
   updateKeySummary();
+  syncGearKeyBtns();
 }
 function renderSlotConfig() {
   const grid = $('slotGrid');
@@ -2546,6 +2964,7 @@ function connect() {
   };
 }
 let lastSendAt = 0;
+let sendTailTimer = 0;
 function refreshPedals() {
   thrOut = applyPedal(throttle);
   brakeOut = applyPedal(brake);
@@ -2553,7 +2972,21 @@ function refreshPedals() {
 function send(force) {
   if (!wsOpen) return;
   const now = performance.now();
-  if (!force && now - lastSendAt < 10) return;  // 最高约 100Hz，避免高刷触摸/陀螺仪堆包造成卡顿
+  if (!force && now - lastSendAt < 10) {
+    // 节流窗口内的更新不能直接丢：安排窗口结束后补发最新值（尾帧补发）。
+    // 否则手指慢转/停下前的最后一帧被吞掉，游戏内方向盘先停一拍再跳一下。
+    if (!sendTailTimer) {
+      sendTailTimer = setTimeout(() => {
+        sendTailTimer = 0;
+        send(false);
+      }, Math.max(1, 10 - (now - lastSendAt)));
+    }
+    return;
+  }
+  if (sendTailTimer) {
+    clearTimeout(sendTailTimer);
+    sendTailTimer = 0;
+  }
   lastSendAt = now;
   const fx = cfg.lookFlipX ? -1 : 1;
   const fy = cfg.lookFlipY ? -1 : 1;
@@ -2562,8 +2995,8 @@ function send(force) {
   const vyRaw = clamp(lookY + gyroLookY, -1, 1);
   try {
     ws.send(JSON.stringify({
-      lx: round3(steerDisp), thr: round3(thrOut), brk: round3(brakeOut),
-      vx: lockLook ? 0 : round3(vxRaw * fx), vy: lockLook ? 0 : round3(vyRaw * fy),
+      lx: round4(steerDisp), thr: round3(thrOut), brk: round3(brakeOut),
+      vx: lockLook ? 0 : round4(vxRaw * fx), vy: lockLook ? 0 : round4(vyRaw * fy),
       btn: Array.from(activeBtns), keys: Array.from(activeKeys), gear
     }));
   } catch (_) {}
@@ -2581,7 +3014,12 @@ function quickSteer(force) {
 /* ================= 渲染 ================= */
 const ui = { bPct: NaN, bCm: '', tPct: NaN, tCm: '', bH: 0, tH: 0 };
 function renderPedal(el, pctEl, cmEl, raw, out, prefix) {
-  el.style.setProperty('--v', out.toFixed(3));
+  const vKey = prefix + 'V';
+  const vStr = out.toFixed(3);
+  if (ui[vKey] !== vStr) {
+    ui[vKey] = vStr;
+    el.style.setProperty('--v', vStr);
+  }
   const p = Math.round(out * 100);
   if (ui[prefix + 'Pct'] !== p) {
     ui[prefix + 'Pct'] = p;
@@ -2739,6 +3177,8 @@ function syncSettingsUI() {
   if (ap) ap.value = cfg.accent;
   if (ap2) ap2.value = cfg.accent2;
   updateThemeUI();
+  syncBgSettingsUI();
+  syncGearKeyBtns();
   updateWheelVisual(true);
 }
 
@@ -3111,6 +3551,26 @@ function markCustom() {
 function bindSettings() {
   $('presetBtn').addEventListener('click', () => openSheet($('presetSheet')));
   $('settingsBtn').addEventListener('click', () => openSheet($('settingsSheet')));
+  // 设置页翻页按钮：不依赖触摸滑动的兜底，点一下滚一屏
+  const setPage = (dir) => {
+    const body = document.querySelector('.set-body');
+    if (!body) return;
+    const dy = Math.max(120, Math.round(body.clientHeight * 0.8)) * dir;
+    // 直接改 scrollTop：不依赖旧 WebView 对 scrollBy 选项对象的支持
+    body.scrollTop += dy;
+  };
+  const setScrollUpBtn = $('setScrollUp'), setScrollDownBtn = $('setScrollDown');
+  if (setScrollUpBtn) setScrollUpBtn.addEventListener('click', () => setPage(-1));
+  if (setScrollDownBtn) setScrollDownBtn.addEventListener('click', () => setPage(1));
+  // 界面自由布局：设置入口 + 编辑模式（拖动改位置 / 拖右下角圆点改大小）
+  const uiLayoutBtn = $('uiLayoutBtn');
+  if (uiLayoutBtn) uiLayoutBtn.addEventListener('click', enterUiLayoutEdit);
+  const uiLayoutResetBtn = $('uiLayoutResetBtn');
+  if (uiLayoutResetBtn) uiLayoutResetBtn.addEventListener('click', resetUiLayout);
+  const uiEditDone = $('uiEditDone');
+  if (uiEditDone) uiEditDone.addEventListener('click', () => { exitUiLayoutEdit(true); toast('界面布局已保存'); });
+  const uiEditReset = $('uiEditReset');
+  if (uiEditReset) uiEditReset.addEventListener('click', resetUiLayout);
   const donateBtn = $('donateBtn');
   if (donateBtn) donateBtn.addEventListener('click', () => openSheet($('donateSheet')));
   $('mask').addEventListener('click', closeSheets);
@@ -3123,6 +3583,10 @@ function bindSettings() {
     renderKeymapSheet();
     openSheet($('keysSheet'));
   });
+  // 换挡键快捷入口：点一下直接选键盘按键（与按键映射里的升档/降档同步）
+  const gearUpBtn = $('gearUpKeyBtn'), gearDownBtn = $('gearDownKeyBtn');
+  if (gearUpBtn) gearUpBtn.addEventListener('click', () => openKeyPicker('gearup'));
+  if (gearDownBtn) gearDownBtn.addEventListener('click', () => openKeyPicker('geardown'));
   const syncGameKeys = $('syncGameKeysBtn');
   if (syncGameKeys) syncGameKeys.addEventListener('click', syncGameKeysClicked);
   const keysDone = $('keysDone');
@@ -3321,6 +3785,86 @@ function bindSettings() {
   bindPick('accentPick', 'accent');
   bindPick('accent2Pick', 'accent2');
 
+  // 自定义背景：主题 / 纯色 / 本机图片，以及背景、界面透明度
+  const bgSeg = $('bgModeSeg');
+  if (bgSeg) {
+    bgSeg.querySelectorAll('button').forEach((b) => {
+      b.addEventListener('click', () => {
+        const mode = b.getAttribute('data-bg');
+        if (mode === 'image' && !bgImageData) {
+          cfg.bgMode = 'image';
+          saveCfg();
+          applyBackground();
+          syncBgSettingsUI();
+          const fi = $('bgFile');
+          if (fi) { try { fi.value = ''; } catch (_) {} fi.click(); }
+          toast('请选择一张背景图片');
+          return;
+        }
+        cfg.bgMode = mode;
+        saveCfg();
+        applyBackground();
+        syncBgSettingsUI();
+      });
+    });
+  }
+  const bgColorPick = $('bgColorPick');
+  if (bgColorPick) {
+    bgColorPick.addEventListener('input', (e) => {
+      const v = String(e.target.value || '').toLowerCase();
+      if (!HEX_RE.test(v)) return;
+      cfg.bgColor = v;
+      cfg.bgMode = 'color';
+      saveCfg();
+      applyBackground();
+      syncBgSettingsUI();
+    });
+  }
+  const bgPickBtn = $('bgPickBtn'), bgFile = $('bgFile');
+  if (bgPickBtn && bgFile) {
+    bgPickBtn.addEventListener('click', () => {
+      try { bgFile.value = ''; } catch (_) {}
+      bgFile.click();
+    });
+  }
+  if (bgFile) {
+    bgFile.addEventListener('change', () => {
+      const f = bgFile.files && bgFile.files[0];
+      if (f) pickBgFile(f);
+      try { bgFile.value = ''; } catch (_) {}
+    });
+  }
+  const bgClearBtn = $('bgClearBtn');
+  if (bgClearBtn) {
+    bgClearBtn.addEventListener('click', () => {
+      if (saveBgImageData('', '')) {
+        applyBackground();
+        toast('已移除背景图片');
+      }
+    });
+  }
+  const bindBgOpacity = (id, key, valId, min) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('input', (e) => {
+      const pct = clamp(+e.target.value || 0, min, 100);
+      cfg[key] = pct / 100;
+      const v = $(valId);
+      if (v) v.textContent = String(Math.round(pct));
+      applyBackground();
+    });
+    el.addEventListener('change', (e) => {
+      const pct = clamp(+e.target.value || 0, min, 100);
+      cfg[key] = pct / 100;
+      const v = $(valId);
+      if (v) v.textContent = String(Math.round(pct));
+      applyBackground();
+      saveCfg();
+    });
+  };
+  bindBgOpacity('bgOpacity', 'bgOpacity', 'bgOpacityVal', 0);
+  bindBgOpacity('uiOpacity', 'uiOpacity', 'uiOpacityVal', 30);
+
   $('resetCfg').addEventListener('click', () => {
     cfg = defaultCfg();
     wheelAngle = 0;
@@ -3329,7 +3873,10 @@ function bindSettings() {
     gyroLookX = gyroLookY = 0; gyroSteerVal = 0;
     syncGyroLook();
     activeKeys.clear();
+    try { localStorage.removeItem(BG_IMG_KEY); } catch (_) {}
+    bgImageData = '';
     applyTheme();
+    applyBackground();
     saveCfg();
     syncSettingsUI();
     syncKeymap();
@@ -3372,6 +3919,7 @@ function boot() {
   }
   if (cfgMigrated) saveCfg();       // 旧配置迁移结果落盘，避免下次再读旧挡位
   applyTheme();
+  applyBackground();
   buildGauge();
   buildWheel();
   buildPresets();
@@ -3401,10 +3949,12 @@ let resizeTimer = null;
 window.addEventListener('resize', () => {
   ui.bH = ui.tH = 0;
   syncPedalOffsets();
+  applyUiLayout();
+  if (uiEdit) syncUiFine();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(applyResponsiveActions, 60);
 });
-window.addEventListener('orientationchange', () => setTimeout(applyResponsiveActions, 120));
+window.addEventListener('orientationchange', () => { applyUiLayout(); if (uiEdit) syncUiFine(); setTimeout(applyResponsiveActions, 120); });
 
 boot();
 })();

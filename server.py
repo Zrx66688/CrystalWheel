@@ -1536,6 +1536,7 @@ class Ets2AutoSwitch:
         self.orig: dict[str, str] = {}
         self.prof_orig: dict[str, dict[str, str]] = {}
         self.msg = ""
+        self._lock = threading.RLock()
         self._recover_previous()
 
     def _recover_previous(self) -> None:
@@ -1657,6 +1658,10 @@ class Ets2AutoSwitch:
         return out, n
 
     def ensure(self) -> str:
+        with self._lock:
+            return self._ensure_locked()
+
+    def _ensure_locked(self) -> str:
         files = find_ets2_controls_files()
         if not self.token:
             self.msg = "欧卡2：未识别到虚拟手柄，请在游戏里手动选择控制器"
@@ -1721,6 +1726,10 @@ class Ets2AutoSwitch:
         return self.msg
 
     def restore(self) -> None:
+        with self._lock:
+            self._restore_locked()
+
+    def _restore_locked(self) -> None:
         for key in list(set(self.orig) | set(self.prof_orig)):
             p = Path(key)
             if not p.is_file():
@@ -2327,7 +2336,8 @@ async def telemetry_loop(hub: Hub) -> None:
                 if now - getattr(hub, "_tele_retry", 0.0) > 20.0:
                     hub._tele_retry = now
                     try:
-                        info = deploy_telemetry_plugin()
+                        # 扫描 Steam 库 / 部署插件可能耗时几十毫秒，放线程里避免卡住状态包
+                        info = await asyncio.to_thread(deploy_telemetry_plugin)
                         if info.get("state") != "nogame":
                             hub.tele_deploy = info
                             log(info.get("msg") or "")
@@ -2379,7 +2389,7 @@ async def watchdog(hub: Hub) -> None:
                 and not hub.beyondcab_resolved and time.monotonic() - last_bc > 4.0):
             last_bc = time.monotonic()
             try:
-                info = detect_beyondcab()
+                info = await asyncio.to_thread(detect_beyondcab)
                 if info.get("found") and not info.get("conflict"):
                     hub.beyondcab = info
                     hub.beyondcab_resolved = True
@@ -2393,7 +2403,9 @@ async def watchdog(hub: Hub) -> None:
         if hub.ets2 is not None and time.monotonic() - last_ets > 1.5:
             last_ets = time.monotonic()
             try:
-                msg = hub.ets2.ensure()
+                # 放到线程里巡检：读存档/扫进程可能在磁盘忙（OneDrive 同步、杀软扫描）时卡住几十毫秒，
+                # 直接在事件循环里同步执行会让 WebSocket 状态包整体停顿，表现为游戏内方向盘一顿一顿。
+                msg = await asyncio.to_thread(hub.ets2.ensure)
                 if msg != hub.ets2_msg:
                     hub.ets2_msg = msg
                     log("欧卡2 自动切换状态: " + msg)
@@ -2925,8 +2937,10 @@ async def usb_watch_loop(hub: Hub) -> None:
         return
     while True:
         try:
-            await asyncio.sleep(3)
-            ips = usb_link.usb_ip_candidates()
+            await asyncio.sleep(5)
+            # ipconfig /all 是同步子进程（本机 90~150ms，慢机更久）。
+            # 以前直接在事件循环里跑，每 3 秒冻结一次状态包处理，游戏内方向盘跟着一顿一顿。
+            ips = await asyncio.to_thread(usb_link.usb_ip_candidates)
             if ips == list(getattr(hub, "usb_ips", []) or []):
                 continue
             prev = list(getattr(hub, "usb_ips", []) or [])
@@ -2937,7 +2951,7 @@ async def usb_watch_loop(hub: Hub) -> None:
             if new_lan:
                 hub.lan_ips = list(dict.fromkeys(hub.lan_ips + new_lan))
                 try:
-                    cert_path, key_path = ensure_cert(hub.ip, hub.lan_ips)
+                    cert_path, key_path = await asyncio.to_thread(ensure_cert, hub.ip, hub.lan_ips)
                     await _reload_https_ssl(hub, make_ssl_context(cert_path, key_path))
                     log("USB 数据线网卡已就绪，已加入证书 SAN：%s" % ", ".join(new_lan))
                 except Exception as exc:
