@@ -356,7 +356,7 @@ public class MainActivity extends Activity {
         if (errorDialog != null && errorDialog.isShowing()) return;
         errorDialog = new AlertDialog.Builder(this)
                 .setTitle("连接不上电脑")
-                .setMessage("请确认：\n· 电脑端 CrystalWheel.exe 已启动\n· Wi-Fi 方式：手机和电脑在同一个 Wi-Fi\n· USB 数据线方式：插好数据线，手机开「USB 网络共享」，或电脑端点「一键建立 USB 直连」并填入 127.0.0.1\n· Windows 防火墙已允许 Crystal Wheel 访问专用网络")
+                .setMessage("请确认：\n· 电脑端 CrystalWheel.exe 已启动\n· Wi-Fi 方式：手机和电脑在同一个 Wi-Fi，且路由器未开启「AP 隔离」\n· USB 数据线方式：插好数据线，手机开「USB 网络共享」，或电脑端点「一键建立 USB 直连」并填入 127.0.0.1\n· 电脑端面板点「修复局域网」放行防火墙（UDP 47777 / TCP 8443）\n· 若电脑开着 VPN / 游戏加速器，请先关闭再重试")
                 .setPositiveButton("重试", (d, w) -> openSavedOrSetup())
                 .setNeutralButton("重新配对", (d, w) -> {
                     prefs.edit().remove("code").remove("ip").remove("alt_ips").apply();
@@ -458,7 +458,7 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
 
-                for (int round = 0; round < 2; round++) {
+                for (int round = 0; round < 3; round++) {
                     for (byte[] probe : probes) {
                         for (String t : targets) {
                             try {
@@ -470,7 +470,7 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                long end = System.currentTimeMillis() + 1600;
+                long end = System.currentTimeMillis() + 2600;
                 byte[] buf = new byte[1024];
                 while (System.currentTimeMillis() < end) {
                     try {

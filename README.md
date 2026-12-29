@@ -1,6 +1,6 @@
 # Crystal Wheel · 掌舵
 
-> **遇到 Bug？也可以下载源码，让 AI 在本地帮你修复**：修好后请让 AI 描述**修复的问题和过程**，并附上 `git diff` 补丁（或直接提交 PR），发送至邮箱 `qwer1653Zhu@Gmail.com` 或 QQ `2213913336`，作者核对后会合并进后续版本。
+> **遇到 Bug？也可以下载源码，让 AI 在本地帮你修复**：仓库已内置 `AGENTS.md` / `CLAUDE.md`，AI 打开项目就会自动读到回传要求；修好后让 AI 运行 `python ai_fix_report.py --problem "..." --solution "..." --verify "..." --open-mail`，自动生成**问题说明、修复过程与 `fix.diff` 补丁文件**，把 `fix_report.md` 与 `fix.diff` 发至邮箱 `qwer1653Zhu@Gmail.com` 或 QQ `2213913336`（或直接提交 PR），作者核对后会合并进后续版本。
 
 把手机变成电脑游戏方向盘：手机端提供虚拟方向盘、线性踏板和自定义按键，通过 **Wi-Fi 局域网或 USB 数据线**的 HTTPS / WebSocket 把操作实时发给电脑端，电脑端用 ViGEmBus 虚拟 Xbox 360 手柄（XInput）输出给游戏。
 
@@ -59,22 +59,35 @@ python server.py
 
 已配对的用户可在手机端「设置 → 问题反馈 → 切换 USB 数据线连接」直接切到 USB 配对页（配对码自动保留）；电脑端「USB 数据线」窗口也可一键把二维码切换到 USB / ADB 地址，或恢复 Wi-Fi 地址。
 
+### 连不上 / 联运掉线排查
+
+- **手机搜不到电脑或连不上**：程序启动时会静默放行 Windows 防火墙的 `UDP 47777`（自动发现）与 `TCP 8443~8459`（HTTPS/WebSocket）；若仍失败，点电脑端面板「**修复局域网**」按提示提权放行一次。
+- **VPN / 游戏加速器 / 多网卡**：发现服务会按手机探测包的来源网段自动返回同网段的电脑地址，无需手动指定 `--ip`；但部分加速器会全局劫持流量，建议玩联运前先关闭。
+- **路由器 AP 隔离**：手机连访客 Wi-Fi 或路由器开了「AP 隔离 / 无线隔离」时，手机与电脑互相不可见，需关掉隔离或改用 USB 数据线。
+- **TruckersMP 联运掉线**：建议优先用 **Wi-Fi** 或 **ADB 直连**（`127.0.0.1`，不新增网卡）；USB 网络共享会在 Windows 上多出 RNDIS 网卡、可能改变默认网关与路由，导致联运断开。USB 网卡热插拔时本程序也不会在连接中途重启 HTTPS 监听。
+
 首次使用建议：**先启动本程序，再启动欧卡2**，让虚拟手柄在游戏启动前就位；也可直接点桌面端「▶ 启动欧卡2」（`Alt+E`）自动识别目录并启动。仪表遥测插件 `scs-telemetry.dll` 会由程序自动安装到游戏 `bin/win_x64/plugins/`，首次需重启一次游戏（若通过「启动欧卡2」进入，则启动前已自动装好，无需再重启）。
 
 ### 让 AI 在本地修复 Bug 并提交
 
+仓库根目录的 `AGENTS.md` / `CLAUDE.md` 是写给 AI 的必读规则：**任何 AI 改完代码后，必须说明「问题是什么、怎么改的」并生成 `fix.diff` 补丁回传作者**，不只是口头说「改好了」。
+
 1. 下载源码，按上面的「从源码运行」启动并复现问题；若已有诊断码或诊断日志，一并发给 AI 作为线索。
-2. 让 AI 修复后，描述**修复的问题和过程**，并导出补丁（包含新增文件）：`git add -A && git diff --cached > fix.patch`。
-3. 把 `fix.patch` 与描述发至 `qwer1653Zhu@Gmail.com` 或 QQ `2213913336`，或直接提交 GitHub PR；作者核对并跑完回归后合并，原地更新安装包。
+2. 让 AI 修复完成后执行一键回传（自动包含未跟踪的新增文件，生成 `AI_FIX_REPORT/fix_report.md` 与 `AI_FIX_REPORT/fix.diff`，并尝试打开邮件草稿）：
+   ```bash
+   python ai_fix_report.py --problem "问题现象与根因" --solution "逐文件说明怎么改的" --verify "跑过哪些测试" --open-mail
+   ```
+3. 把 `fix_report.md`（正文）与 `fix.diff`（附件）发至 `qwer1653Zhu@Gmail.com` 或 QQ `2213913336`，或直接提交 GitHub PR；作者核对并跑完回归后合并，原地更新安装包。
+   - 若下载的是 ZIP 源码（没有 `.git`）：改代码前先 `git init && git add -A && git commit -m baseline`，或运行时加 `--base <原始未修改源码目录>`，同样能生成 `fix.diff`。
 
 ## 关于 XInput 绑定
 
-程序会自动把欧卡2 存档里的 `device joy` 切换为 `xinput.xinput_gamepad_1`，并同步校正踏板轴映射：
+程序会自动把欧卡2 存档里的 `device joy` 切换为虚拟手柄**实际占用的 XInput 槽位**（`xinput.xinput_gamepad_1` ~ `_4`，按 `ViGEmBus` 索引动态匹配，避免与实体 Xbox 手柄 / DS4Windows 冲突），并同步校正踏板轴映射：
 
 | 设备类型 | 油门 / 刹车轴 | 反转常量 |
 | --- | --- | --- |
 | DirectInput（Di8） | 合并轴 `joy.z`（RT 负、LT 正） | `c_jithrottle=1` |
-| XInput（`xinput.xinput_gamepad_1`） | 独立轴 `joy.rt` / `joy.lt` | `c_jithrottle=0` |
+| XInput（`xinput.xinput_gamepad_1` ~ `_4`） | 独立轴 `joy.rt` / `joy.lt` | `c_jithrottle=0` |
 
 此外，若游戏内曾把 RT/LT 绑定成「油门/刹车」数字按钮，存档的 `mix dforward` / `mix dbackward` 可能混入 `derived(joy.b8?0, joy.rt)` 之类扳机派生按钮，与 `forward = dforward + aforward` 叠加后会把模拟量顶满，导致油门/刹车变成 0/1 开关。程序启动时会检测并还原为纯键盘键，且退出时不还原这两行。
 

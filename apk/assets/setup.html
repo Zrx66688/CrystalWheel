@@ -432,7 +432,7 @@ body{
     } else {
       setStatus('bad', usbMode
         ? '没搜到 USB 连接的电脑：插好数据线并打开「USB 网络共享」，或点上方 ADB 直连'
-        : '没搜到电脑：确认电脑端已启动、手机与电脑在同一 Wi-Fi');
+        : '没搜到电脑：确认电脑端已启动、同一 Wi-Fi；点电脑端「修复局域网」放行防火墙，并关闭 VPN / 加速器');
       renderChips();
       retryTimer = setTimeout(() => { if (!found.length) discover(); }, 3500);
     }
@@ -460,7 +460,7 @@ body{
         stopTrying();
         setErr(usbMode
           ? '连接超时：请确认数据线已插好，已开「USB 网络共享」或电脑端已建立 ADB 直连'
-          : '连接超时，请确认电脑端已启动且在同一 Wi-Fi');
+          : '连接超时，请确认电脑端已启动、同一 Wi-Fi，并点电脑端「修复局域网」放行防火墙');
       }
     }, 4500);
   }

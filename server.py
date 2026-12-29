@@ -63,6 +63,11 @@ try:
 except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
     usb_link = None
 
+try:
+    import net_setup
+except ImportError:  # pragma: no cover - 仅当独立拷贝缺少模块时
+    net_setup = None
+
 # 关键事件环形缓存：仅用于用户主动请求的诊断报告，不参与正常运行
 DIAG_EVENTS: deque[str] = deque(maxlen=80)
 _DIAG_EVENT_KEYS = ("FATAL", "失败", "异常", "恢复", "已连接", "已断开", "启动", "ViGEmBus", "遥测", "按键映射")
@@ -2086,6 +2091,8 @@ class Hub:
         self.ws = None
         self.clients: set = set()   # 允许同一配对码下多台设备同时连接，避免互踢导致反复重连连不上
         self.discovery_ok = True
+        self.firewall_status: dict = {"supported": False, "ok": True, "hint": ""}
+        self._cert_reload_pending = False
         self.connected = False
         self.last_seen = 0.0
         self.phone_addr = ""
@@ -2590,6 +2597,7 @@ async def diagnostics_network_handler(request: web.Request) -> web.StreamRespons
         "usb_ips": list(getattr(hub, "usb_ips", []) or []),
         "usb_link": getattr(hub, "usb_link", "wifi"),
         "adb_available": bool(usb_link and usb_link.find_adb()),
+        "firewall": getattr(hub, "firewall_status", None) or (net_setup.firewall_status() if net_setup else None),
         "https_port": getattr(hub, "https_port", None),
         "panel_port": getattr(hub, "panel_port", None),
         "cert_san": san,
@@ -2682,6 +2690,7 @@ async def panel_status(request: web.Request) -> web.StreamResponse:
         "usb_ips": list(getattr(hub, "usb_ips", []) or []),
         "usb_link": getattr(hub, "usb_link", "wifi"),
         "adb_available": bool(usb_link and usb_link.find_adb()),
+        "firewall": getattr(hub, "firewall_status", None) or (net_setup.firewall_status() if net_setup else None),
     })
 
 
@@ -2765,6 +2774,22 @@ async def panel_usb_link(request: web.Request) -> web.StreamResponse:
     else:
         url = hub.url
     return web.json_response({"ok": True, "link": link, "url": url})
+
+
+async def panel_net_fix(request: web.Request) -> web.StreamResponse:
+    """一键放行 Windows 防火墙入站端口（UDP 47777 + TCP 8443-8459）。"""
+    if net_setup is None:
+        return web.json_response({"ok": False, "error": "缺少网络设置模块"}, status=500)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    elevate = bool(body.get("elevate", True))
+    res = await asyncio.to_thread(net_setup.ensure_firewall_rules, elevate)
+    hub: Hub = request.app["hub"]
+    hub.firewall_status = net_setup.firewall_status()
+    log("局域网防火墙修复：" + str(res.get("msg") or ""))
+    return web.json_response(res, headers={"Cache-Control": "no-store"})
 
 
 # ---------------- 证书 ----------------
@@ -2964,12 +2989,20 @@ async def usb_watch_loop(hub: Hub) -> None:
             new_lan = [x for x in ips if x not in hub.lan_ips]
             if new_lan:
                 hub.lan_ips = list(dict.fromkeys(hub.lan_ips + new_lan))
-                try:
-                    cert_path, key_path = await asyncio.to_thread(ensure_cert, hub.ip, hub.lan_ips)
-                    await _reload_https_ssl(hub, make_ssl_context(cert_path, key_path))
-                    log("USB 数据线网卡已就绪，已加入证书 SAN：%s" % ", ".join(new_lan))
-                except Exception as exc:
-                    log("USB 网卡证书更新失败（App 仍可直连）：%r" % (exc,))
+                hub._cert_reload_pending = True
+            if getattr(hub, "_cert_reload_pending", False):
+                if getattr(hub, "clients", None):
+                    # 有设备正在驾驶 / 联运：绝对不要 stop 监听重建 HTTPS，否则会把正在
+                    # 使用的 WSS 全部打断；等连接空闲后再热替换证书即可。
+                    pass
+                else:
+                    hub._cert_reload_pending = False
+                    try:
+                        cert_path, key_path = await asyncio.to_thread(ensure_cert, hub.ip, hub.lan_ips)
+                        await _reload_https_ssl(hub, make_ssl_context(cert_path, key_path))
+                        log("USB 数据线网卡已就绪，已加入证书 SAN：%s" % ", ".join(new_lan or []))
+                    except Exception as exc:
+                        log("USB 网卡证书更新失败（App 仍可直连）：%r" % (exc,))
             if added:
                 log("检测到 USB 网络共享网卡：%s" % ", ".join(added))
             if removed:
@@ -2995,6 +3028,30 @@ async def start_panel(app: web.Application, hub: Hub, port: int) -> bool:
     return False
 
 
+def pick_reply_ip(hub, peer: str) -> str:
+    """按手机 UDP 探测包的来源 IP 选同网段本机地址。
+
+    开 VPN / 加速器 / 虚拟交换机时，hub.ip（默认路由出口）可能是虚拟网卡 IP，
+    固定广播它会导致「手机搜到了电脑但连不上」。按来源网段自适应选地址可根治该问题；
+    证书 SAN 已包含全部 lan_ips，所以自适应选出的地址也能通过 HTTPS 校验。
+    """
+    primary = getattr(hub, "ip", "") or "127.0.0.1"
+    cands = [x for x in (list(getattr(hub, "lan_ips", []) or [])
+                         + list(getattr(hub, "usb_ips", []) or [])) if x]
+    parts = str(peer or "").split(".")
+    if len(parts) != 4:
+        return primary
+    p24 = ".".join(parts[:3]) + "."
+    for x in cands:
+        if x.startswith(p24):
+            return x
+    p16 = ".".join(parts[:2]) + "."
+    for x in cands:
+        if x.startswith(p16):
+            return x
+    return primary
+
+
 class _DiscoveryProtocol(asyncio.DatagramProtocol):
     """响应手机 App 的局域网 UDP 探测，返回电脑端地址与端口（不含配对码）。"""
 
@@ -3015,12 +3072,14 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
             app_id = "PocketWheel"  # 兼容更早期手机 App
         else:
             return
+        peer = addr[0] if isinstance(addr, (tuple, list)) and addr else ""
+        reply_ip = pick_reply_ip(self.hub, peer)
         usb_ips = [x for x in getattr(self.hub, "usb_ips", []) or []]
         alt_ips = [x for x in (list(getattr(self.hub, "lan_ips", []) or []) + usb_ips)
-                   if x != self.hub.ip]
+                   if x != reply_ip]
         info = json.dumps({
             "app": app_id, "name": socket.gethostname(),
-            "ip": self.hub.ip, "https_port": self.hub.https_port,
+            "ip": reply_ip, "https_port": self.hub.https_port,
             "panel_port": self.hub.panel_port,
             "alt_ips": list(dict.fromkeys(alt_ips)),
             "usb_ips": usb_ips,
@@ -3089,7 +3148,15 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     panel_app.router.add_post("/api/usb/reverse", panel_usb_reverse)
     panel_app.router.add_post("/api/usb/reverse/remove", panel_usb_reverse_remove)
     panel_app.router.add_post("/api/usb/link", panel_usb_link)
+    panel_app.router.add_post("/api/net/fix", panel_net_fix)
 
+    if net_setup:
+        try:
+            fw = await asyncio.to_thread(net_setup.ensure_firewall_rules, False)
+            hub.firewall_status = net_setup.firewall_status()
+            log("防火墙检查：" + str(fw.get("msg") or ""))
+        except Exception as exc:
+            log("防火墙自动检查失败（不影响启动）: %r" % (exc,))
     ok_https = await start_https(https_app, hub, args.port, ssl_ctx)
     ok_panel = await start_panel(panel_app, hub, args.panel_port)
     if not ok_https:
@@ -3119,7 +3186,10 @@ async def run_async(args: argparse.Namespace, hub: Hub | None = None) -> int:
     out("  2. 手机上打开 Crystal Wheel App：会自动搜到本电脑，输入配对码即可")
     out("     首次配对后自动记住，以后打开 App 直接进入驾驶界面")
     out("  3. 配对码已固定保存，重启本程序后手机不用重新配对")
-    out("  4. Windows 防火墙弹窗请点「允许访问（专用网络）」")
+    fw_hint = str(getattr(hub, "firewall_status", {}).get("hint") or "")
+    out("  4. 防火墙已自动放行 UDP 47777 / TCP 8443-8459；若仍搜不到电脑，点面板「修复局域网」")
+    if fw_hint:
+        out("     " + fw_hint)
     if hub.pad_mode == "keyboard":
         out("  5. 兼容模式：进欧卡2 后用 ←/→ 转向、W 油门、S 刹车；升级 BeyondCab 1.6.0 并重启本程序后恢复虚拟手柄")
     else:

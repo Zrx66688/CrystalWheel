@@ -2983,7 +2983,7 @@ function connect() {
     else wsHandshakeFails++;
     if (wsHandshakeFails >= 3) {
       setConn('err', '连不上电脑，请检查同一 Wi-Fi / 防火墙');
-      toast('连不上电脑：请确认同一 Wi-Fi、电脑端防火墙已放行，或在设置→连接诊断查看');
+      toast('连不上电脑：点电脑端「修复局域网」放行防火墙，关闭 VPN/加速器，或在设置→连接诊断查看');
     } else {
       setConn('off', '重连中…');
     }

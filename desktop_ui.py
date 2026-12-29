@@ -60,6 +60,7 @@ TUTORIAL_HTML = """
 <b style="color:#ffa1d6;font-size:14px">快速上手</b><br>
 1. 先在电脑上启动 <b>Crystal Wheel</b>，再打开<b>欧卡2</b>（虚拟 Xbox 360 手柄需在游戏启动前就位）。也可直接点右下角「<b>▶ 启动欧卡2</b>」或按 <b>Alt+E</b>，程序会自动识别欧卡2 安装目录、装好仪表遥测插件并启动游戏；识别不到时会弹窗让你手动选择 eurotrucks2.exe 并记住路径。<br>
 2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 打开会自动搜到本电脑，输入配对码即可（只需配对一次，以后自动连接、全屏横屏驾驶）；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」）。<b>不想用 Wi-Fi 时，只用一根 USB 数据线也能连</b>：点左侧「USB 数据线」按钮，按提示开手机「USB 网络共享」，或用内置 adb 一键直连。<br>
+   <b>搜不到 / 连不上电脑</b>：点「修复局域网」自动放行防火墙；若开着 VPN / 游戏加速器请先关闭（虚拟网卡会导致自动发现返回错误地址）。<b>玩 TruckersMP 联运时</b>建议用 Wi-Fi 或 ADB 直连，避免 USB 网络共享改变默认网关导致掉线。<br>
 3. 手柄会自动切换为 Crystal Wheel 虚拟手柄，直接进游戏即可，退出本程序自动还原存档。<br>
 4. 若某项功能没反应：在欧卡2「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。<br><br>
 
@@ -505,6 +506,11 @@ class MainWindow(QMainWindow):
         self.btn_usb.setToolTip("不用 Wi-Fi，插一根数据线连接手机（USB 网络共享 / ADB 直连）")
         self.btn_usb.clicked.connect(self._show_usb_dialog)
         row_copy.addWidget(self.btn_usb)
+        self.btn_fix_net = QPushButton("修复局域网")
+        self.btn_fix_net.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_fix_net.setToolTip("放行防火墙 UDP 47777 / TCP 8443-8459，解决手机搜不到或连不上电脑")
+        self.btn_fix_net.clicked.connect(self._fix_lan)
+        row_copy.addWidget(self.btn_fix_net)
         lay.addLayout(row_copy)
 
         self.lbl_link = QLabel("当前：Wi-Fi 局域网")
@@ -759,6 +765,23 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.srv.log("面板 API %s 失败: %r" % (path, exc))
             return {}
+
+    def _fix_lan(self) -> None:
+        """一键放行 Windows 防火墙入站端口，并给出网络类别/VPN 排查提示。"""
+        res = self._panel_api("/api/net/fix", {"elevate": True}) or {}
+        ok = bool(res.get("ok"))
+        msg = str(res.get("msg") or "")
+        hint = str(res.get("hint") or "")
+        text = msg or ("未完成防火墙设置，请确认 UAC 弹窗点了「是」")
+        if hint:
+            text += "\n" + hint
+        text += ("\n\n若仍搜不到电脑，请依次检查：\n"
+                 "· 关闭 VPN / 游戏加速器后重试（虚拟网卡会让手机连到错误地址）\n"
+                 "· Windows「网络和 Internet」把当前 Wi-Fi 设为「专用网络」\n"
+                 "· 路由器未开启「AP 隔离 / 无线隔离」\n"
+                 "· 玩 TruckersMP 联运时建议用 Wi-Fi 或 ADB 直连，避免 USB 网络共享改变默认网关")
+        (QMessageBox.information if ok else QMessageBox.warning)(
+            self, "局域网连接修复", text)
 
     def _show_usb_dialog(self) -> None:
         """USB 数据线连接向导：USB 网络共享（零门槛）与内置 adb 直连（进阶）。"""
