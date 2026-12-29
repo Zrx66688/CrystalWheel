@@ -235,12 +235,26 @@
       <button type="button" class="uie-nudge" data-uie-field="y" data-dir="1" aria-label="向下微调">▼</button>
       <span class="uie-fine-val" id="uiFineYVal">0px</span>
     </div>
-    <div class="uie-fine-row">
+    <div class="uie-fine-row" id="uiFineSRow">
       <span class="uie-fine-lbl">大小</span>
       <button type="button" class="uie-nudge" data-uie-field="s" data-dir="-1" aria-label="缩小">－</button>
       <input type="range" id="uiFineS" min="0.55" max="2" step="0.01" value="1" aria-label="大小">
       <button type="button" class="uie-nudge" data-uie-field="s" data-dir="1" aria-label="放大">＋</button>
       <span class="uie-fine-val" id="uiFineSVal">1.00×</span>
+    </div>
+    <div class="uie-fine-row hidden" id="uiFineWRow">
+      <span class="uie-fine-lbl">宽度</span>
+      <button type="button" class="uie-nudge" data-uie-field="w" data-dir="-1" aria-label="减小宽度">◀</button>
+      <input type="range" id="uiFineW" min="0.35" max="2.5" step="0.01" value="1" aria-label="宽度">
+      <button type="button" class="uie-nudge" data-uie-field="w" data-dir="1" aria-label="增加宽度">▶</button>
+      <span class="uie-fine-val" id="uiFineWVal">1.00×</span>
+    </div>
+    <div class="uie-fine-row hidden" id="uiFineHRow">
+      <span class="uie-fine-lbl">高度</span>
+      <button type="button" class="uie-nudge" data-uie-field="h" data-dir="-1" aria-label="减小高度">▼</button>
+      <input type="range" id="uiFineH" min="0.35" max="2.5" step="0.01" value="1" aria-label="高度">
+      <button type="button" class="uie-nudge" data-uie-field="h" data-dir="1" aria-label="增加高度">▲</button>
+      <span class="uie-fine-val" id="uiFineHVal">1.00×</span>
     </div>
   </div>
 </div>
@@ -314,6 +328,29 @@
         <input type="range" id="varMax" min="1" max="2.5" step="0.05" value="1.6">
       </div>
       <label class="check"><span>松手自动回正</span><input type="checkbox" id="autoCenter" checked></label>
+      <div class="slider-row" id="wheelBackRow">
+        <label><span>方向盘回正速度</span><span class="val"><b id="wheelBackVal">自动</b></span></label>
+        <div class="seg" id="wheelBackSeg">
+          <button type="button" data-v="auto">自动</button>
+          <button type="button" data-v="0.5">0.5s</button>
+          <button type="button" data-v="1">1s</button>
+          <button type="button" data-v="2">2s</button>
+          <button type="button" data-v="3">3s</button>
+          <button type="button" data-v="5">5s</button>
+        </div>
+        <div class="set-link-sub">自动：按车速区间决定回正时间（默认<b>车速越快回正越慢</b>；车速为 0 km/h 时不自动回正）；也可选固定秒数。仅在「卡车」模式生效。</div>
+        <div id="wheelBackAutoBox">
+          <div class="wb-bounds">
+            <span class="wb-lbl">回正时间上下限</span>
+            <span class="wb-in">最快 <input type="number" id="wbMinSec" min="0.1" max="10" step="0.1" inputmode="decimal"> s</span>
+            <span class="wb-in">最慢 <input type="number" id="wbMaxSec" min="0.1" max="15" step="0.1" inputmode="decimal"> s</span>
+          </div>
+          <div class="wb-row" data-wb-row="0"><span class="wb-lbl">区间 1</span><input type="number" id="wbFrom0" min="0" max="300" step="1" inputmode="decimal"><span>~</span><input type="number" id="wbTo0" min="0" max="300" step="1" inputmode="decimal"><span>km/h → 回正</span><input type="number" id="wbSec0" min="0.1" max="15" step="0.1" inputmode="decimal"><span>秒</span></div>
+          <div class="wb-row" data-wb-row="1"><span class="wb-lbl">区间 2</span><input type="number" id="wbFrom1" min="0" max="300" step="1" inputmode="decimal"><span>~</span><input type="number" id="wbTo1" min="0" max="300" step="1" inputmode="decimal"><span>km/h → 回正</span><input type="number" id="wbSec1" min="0.1" max="15" step="0.1" inputmode="decimal"><span>秒</span></div>
+          <div class="wb-row" data-wb-row="2"><span class="wb-lbl">区间 3</span><input type="number" id="wbFrom2" min="0" max="300" step="1" inputmode="decimal"><span>~</span><input type="number" id="wbTo2" min="0" max="300" step="1" inputmode="decimal"><span>km/h → 回正</span><input type="number" id="wbSec2" min="0.1" max="15" step="0.1" inputmode="decimal"><span>秒</span></div>
+          <div class="set-link-sub">每行「速度从 ~ 到 km/h」内使用对应回正秒数（左闭右开）；不在任何区间时取最近一段；回正时间限制在上下限内；0 km/h 不回正。</div>
+        </div>
+      </div>
     </div>
     </div>
 
@@ -375,7 +412,7 @@
       <div class="set-title">界面布局</div>
       <button id="uiLayoutBtn" type="button" class="set-link-btn"><span>调整界面位置与大小</span><b>✥</b></button>
       <button id="uiLayoutResetBtn" type="button" class="set-link-btn"><span>恢复默认布局</span><b>↺</b></button>
-      <div class="set-link-sub">顶部栏、方向盘、仪表盘、按键、视野、换挡、踏板…每一块都可拖动 / 缩放，顶部还可展开滑块精细微调，自动保存</div>
+      <div class="set-link-sub" id="uiLayoutDesc">顶部栏、方向盘、仪表盘、信息卡片、视野、换挡、踏板…大模块可拖动 / 缩放；功能按键区与方向盘上方四键里的每一个小按键、转向灯、巡航加减速、回正按钮、信息卡片也能单独选中拖动 / 缩放，顶部还可展开滑块精细微调（左右 / 上下；小按键与小组件的宽度、高度可分别调整，大模块用大小；右下角圆点为等比缩放），自动保存；新增或删除自定义按键不会重置已调好的布局</div>
     </div>
     </div>
 
@@ -387,7 +424,7 @@
         <input type="range" id="lookSens" min="0.4" max="3" step="0.1" value="1.4">
       </div>
       <div class="slider-row">
-        <label><span>松手回正速度</span><span class="val"><b id="lookBackVal">1</b>s</span></label>
+        <label><span id="lookBackLabel">视野回正速度</span><span class="val"><b id="lookBackVal">1</b>s</span></label>
         <div class="seg" id="lookBackSeg">
           <button type="button" data-v="0.5">0.5s</button>
           <button type="button" data-v="1">1s</button>
@@ -481,7 +518,7 @@
       <div class="tut-pane" data-step="1">
         <div class="tut-pane-h"><span class="tut-no">02</span>界面操作</div>
         <ul class="tut-list two">
-          <li><b>转向</b>：左下角方向盘，手指按住绕圆心转；屏幕盘与游戏转向严格 1:1 线性（默认总角度 1080°，即转 540° 满舵，可调），松手回正。若驾驶室方向盘视觉转角想与手机一致，请在欧卡2「选项 → 游戏玩法 → 转向动画范围」设为与手机总角度相同（如 1080°）；该项只影响动画圈数，不影响实际转向手感。</li>
+          <li><b>转向</b>：左下角方向盘，手指按住绕圆心转；屏幕盘与游戏转向严格 1:1 线性（默认总角度 1080°，即转 540° 满舵，可调），松手回正（卡车模式下可在「设置 → 转向 → 方向盘回正速度」选择：自动——按车速区间回正（默认车速越快回正越慢、车速 0 不回正，区间与上下限可自定义），或固定 0.5 / 1 / 2 / 3 / 5 秒；关闭「松手自动回正」则保持当前方向；其它模式保持原有行为）。若驾驶室方向盘视觉转角想与手机一致，请在欧卡2「选项 → 游戏玩法 → 转向动画范围」设为与手机总角度相同（如 1080°）；该项只影响动画圈数，不影响实际转向手感。</li>
           <li><b>刹车 / 油门</b>：右下两列踏板，按住位置即开度，向上滑线性到 100%，松手归零。</li>
           <li><b>换挡</b>：油门上方滑块，上 D / 中 N / 下 R（右 Shift 升档 / 右 Ctrl 降档）；打开软件默认 N 空挡，并与游戏内实际挡位自动同步。可在「设置 → 踏板 / 换挡」里点<b>升档键 / 降档键</b>按钮，把换挡对应的键盘按键改成欧卡2里实际绑定的键。</li>
           <li><b>定速巡航</b>：挡位左侧 － / ＋（Page Down / Page Up，长按连发）。</li>
@@ -502,11 +539,12 @@
           <li><b>踏板曲线</b>：1.00 为线性。</li>
           <li><b>视野灵敏度 / 陀螺仪视野</b>：触控板灵敏度越大拖一点转得越多；开启陀螺仪后倾斜手机即可转视野（与触控板叠加），灵敏度越大同样倾角转得越多，随时点「校准」以当前姿态回正；方向相反时勾选水平 / 垂直反转。</li>
           <li><b>陀螺仪感应转向</b>：在「转向」下拉框选择「陀螺仪感应转向」，与「陀螺仪控制视野」互斥，开启后自动关闭视野；手机往右转方向盘就往右打、往左转就往左打，转向取自<b>世界水平转角</b>（与屏幕方向无关，手机倒置翻转也不会反号），经低通滤波与连续软死区处理，静止不抖、回正再转向可细腻微调；开启时会锁定屏幕横屏方向，若方向仍被系统改变会自动回正校准；灵敏度可调，点校准立即回正并稳定零点。需安装新版 APK 才能启用世界水平转角与原生锁屏。开启后主界面变为<b>左侧刹车贴左边缘、右侧油门</b>（滑块尺寸不变），左转灯 / 右转灯分别位于刹车 / 油门上方；可在设置里用「刹车距左边缘 / 油门距右边缘」滑块，或点「调整踏板位置」回到主界面拖动高亮的踏板分别调节水平位置（正常驾驶不显示调节按钮）。</li>
-          <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
+          <li><b>方向盘回正速度（仅卡车模式）</b>：「自动」按车速区间决定回正时间——默认<b>车速越快回正越慢</b>（例如 0~30 km/h 约 0.8 秒、30~70 km/h 约 1.5 秒、70 km/h 以上约 2.5 秒），<b>车速为 0 km/h 时不会自动回正</b>；可以自己设置每个速度区间的起止速度与回正秒数，并设置回正时间的上下限（最快 / 最慢），区间外取最近一段；也可选固定 0.5s / 1s / 2s / 3s / 5s。关闭「松手自动回正」则松手后保持当前方向，可随时点仪表栏「方向盘回正」立即回正。越野 / 标准 / 赛道 / 拉力 / 轻松模式保持原作者原有回正行为。</li>
+          <li><b>视野回正速度</b>：视野操控松手后，按设定速度（0.5s / 1s / 2s / 3s / 5s）平滑回到正前方。</li>
           <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
           <li><b>按键映射</b>：设置 → 功能按键，可把每个功能改成任意键盘键（字母 / 数字 / 方向键 / F1–F12 / 小键盘等）；主界面两个空位可自定义名字和按键；也可添加自定义文字按键（点按或按住）。</li>
           <li><b>按键位置</b>：设置 → 功能按键 → 右侧「按键位置」里点「调整按键顺序」，回到主界面后按住任意按键滑到另一个按键上即可交换位置（方向盘上方四键与中央按键互通），也可从「备选按键」拖入挂车连接、交互等；小屏设备会自动收起次要按键，配置不会丢失。</li>
-          <li><b>界面布局</b>：设置 → 界面布局 →「调整界面位置与大小」，<b>顶部栏、方向盘四键、方向盘与转向灯、中央仪表盘、转速条、信息卡片、仪表状态栏、功能按键区、视野操控、定速巡航、换挡、刹车、油门</b>每一块都能点选后拖动改位置、拖右下角圆点改大小；屏幕正上方贴边会显示编辑条，点模块名称下拉可精确选块，展开「精细调节」后可用左右 / 上下 / 大小滑块和 ◀▶▲▼＋－ 微调按键逐格调整，点「完成」保存、「重置」恢复默认（会先弹出确认框防误触）。布局按屏幕比例记住，换分辨率或横竖屏都不会错位；陀螺仪转向模式会临时切回方向盘模式便于调整，完成后自动恢复。</li>
+          <li><b>界面布局</b>（卡车模式专用，其它模式保持原作者界面）：设置 → 界面布局 →「调整界面位置与大小」。卡车模式下不再把「功能按键区」「方向盘上方四键」当成一个大块整体调整，而是<b>直接调整里面每一个小按键 / 小组件</b>：功能按键区每个键（双闪、雨刷、手刹、ACC、自定义键…）、方向盘上方四键的每个键、左右转向灯、巡航加减速、回正按钮、四张信息卡片都可以单独选中后拖到任意位置、拖右下角圆点单独缩放，<b>不再受所属大区域的位置/缩放约束</b>；顶部栏、方向盘、中央仪表盘、转速条、仪表状态栏、视野操控、定速巡航、换挡、刹车、油门等大模块仍可调整。屏幕正上方编辑条的下拉列表分「大模块」与「小按键 / 小组件」两组，展开「精细调节」可用滑块和 ◀▶▲▼＋－ 逐格微调（大模块有「大小」；每个小按键 / 小组件有相互独立的「宽度」「高度」滑块，可分别调整长宽；拖右下角圆点仍是整体等比缩放）；新增或删除自定义按键不会重置已调好的布局；点「完成」保存、「重置」恢复默认。布局按屏幕比例记住，换分辨率或横竖屏不错位；陀螺仪转向模式会临时切回方向盘模式并在完成后恢复。</li>
           <li><b>背景与透明度</b>：设置 → 背景与透明度，可选「主题 / 纯色 / 图片」；纯色可自由取色，图片支持 JPG / PNG / WebP（自动压缩并只保存在本机，不上传）。下方两个滑块分别调整背景不透明度与界面不透明度（界面只影响驾驶模块，设置面板保持清晰），可一键恢复默认（会先弹出确认框，同时清除自定义背景图）。</li>
           <li><b>检查更新</b>：设置 → 软件更新 → 检查更新。仅发布新 Release 时电脑端启动会自动提醒；同一 Release 内原地更新安装包时不会启动弹窗，需手动点检查更新，并会提示手机 APK 是否需要重装。</li>
           <li><b>上传诊断日志</b>：主界面右上角与设置页右上角都有「诊断反馈」按钮，点一下即可打开（无需滚动设置页）。遇到问题时先填写「问题描述」，建议勾选「附带当前手机画面截图」，再点击上传；报告包含脱敏后的电脑端日志、ViGEmBus 状态、手机 WebView / 陀螺仪 / 断连信息，IP 只保留网段，配对码、用户名、路径与令牌自动隐藏。默认不会自动上传，也可一键复制摘要或去 GitHub Issue 反馈。</li>
@@ -517,7 +555,7 @@
         <ul class="tut-list">
           <li><b>键盘快捷键</b>：双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 大灯 / 闪远光 / 爆闪灯 / 车道保持 / ACC / 挂车连接 T / 交互 Enter / 点火熄火 E / 世界地图 M / 换挡 / 定速巡航走欧卡2 默认键盘快捷键，游戏窗口需保持焦点；键位不同可在设置 → 功能按键里改成你游戏里的实际按键，空位与自定义按键也会按你设置的键发送。</li>
           <li><b>仪表数据</b>：来自随附的 <code>scs-telemetry.dll</code>，程序会自动安装到游戏 <code>bin/win_x64/plugins/</code>，首次需重启一次欧卡2。</li>
-          <li><b>存档还原</b>：视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；键盘兼容模式下视野不可用。</li>
+<li><b>存档还原</b>：视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；检测到 opentrack / TrackIR 等头部追踪软件运行时不会占用 TrackIR 轴，保留头部追踪；键盘兼容模式下视野不可用。</li>
         </ul>
       </div>
     </div>

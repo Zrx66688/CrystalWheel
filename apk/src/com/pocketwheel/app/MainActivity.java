@@ -492,9 +492,11 @@ public class MainActivity extends Activity {
                         c.put("https_port", port);
                         JSONArray alts = o.optJSONArray("alt_ips");
                         if (alts != null) c.put("alt_ips", alts);
-                        JSONArray usb = o.optJSONArray("usb_ips");
-                        if (usb != null) c.put("usb_ips", usb);
-                        out.add(c);
+                JSONArray usb = o.optJSONArray("usb_ips");
+                if (usb != null) c.put("usb_ips", usb);
+                String pair = o.optString("pair", "");
+                if (!pair.isEmpty()) c.put("pair", pair);
+                out.add(c);
                     } catch (SocketTimeoutException te) {
                         // 继续等到超时截止
                     } catch (Exception e) {
@@ -666,6 +668,24 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String savedCode() {
             return prefs.getString("code", "");
+        }
+
+        /** 读取手机剪贴板文本（配对页「一键填入配对码」用：可粘贴从电脑端复制的配对码）。 */
+        @JavascriptInterface
+        public String clipboardText() {
+            try {
+                android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip()) {
+                    android.content.ClipData clip = cm.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        CharSequence cs = clip.getItemAt(0).coerceToText(MainActivity.this);
+                        return cs == null ? "" : cs.toString();
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return "";
         }
 
         /** 从驾驶页切换到 USB 数据线配对：保留配对码，回到配对页并默认 USB 模式。 */
