@@ -86,7 +86,7 @@ def _data_dir() -> Path:
                 if not old.is_dir():
                     continue
                 d.mkdir(parents=True, exist_ok=True)
-                for name in ("pair.txt",):
+                for name in ("pair.txt", "ets2_autoswitch.json"):
                     try:
                         if (old / name).is_file() and not (d / name).exists():
                             shutil.copy2(old / name, d / name)
@@ -701,9 +701,17 @@ def di_enum_gamepads() -> list[dict]:
     return out
 
 
-def _ets2_running() -> bool:
-    """是否有欧卡2 / 美卡进程正在运行（Toolhelp32 快照，不弹窗）。"""
-    names = {"eurotrucks2.exe", "amtrucks.exe"}
+# 正在运行的头部追踪软件进程名（小写）。检测到任意一个时，CrystalWheel 不再借用
+# TrackIR 轴做「绝对视角」，避免把 opentrack / TrackIR 的头部追踪顶掉。
+HEADTRACK_PROCESS_NAMES = {
+    "opentrack.exe", "trackir.exe", "freetrack.exe", "freetrackclient.exe",
+    "facetracknoir.exe", "aitrack.exe", "smoothtrack.exe",
+}
+
+
+def _running_process_names() -> set[str]:
+    """返回当前进程名集合（小写，Toolhelp32 快照，不弹窗）。"""
+    names: set[str] = set()
     try:
         k32 = ctypes.WinDLL("kernel32")
 
@@ -725,20 +733,32 @@ def _ets2_running() -> bool:
 
         snap = k32.CreateToolhelp32Snapshot(0x2, 0)
         if not snap or snap == wintypes.HANDLE(-1).value:
-            return False
+            return names
         try:
             pe = PROCESSENTRY32W()
             pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
             ok = k32.Process32FirstW(snap, ctypes.byref(pe))
             while ok:
-                if pe.szExeFile.lower() in names:
-                    return True
+                names.add(pe.szExeFile.lower())
                 ok = k32.Process32NextW(snap, ctypes.byref(pe))
         finally:
             k32.CloseHandle(snap)
     except Exception:
         pass
-    return False
+    return names
+
+
+def _ets2_running() -> bool:
+    """是否有欧卡2 / 美卡进程正在运行。"""
+    return bool(_running_process_names() & {"eurotrucks2.exe", "amtrucks.exe"})
+
+
+def _headtrack_software_running() -> bool:
+    """是否有 opentrack / TrackIR 等头部追踪软件正在运行。"""
+    try:
+        return bool(_running_process_names() & HEADTRACK_PROCESS_NAMES)
+    except Exception:
+        return False
 
 
 # ---------------- BeyondCab 冲突检测 ----------------
@@ -1493,6 +1513,15 @@ class Ets2AutoSwitch:
         "trackiryaw": "looklranaraw * 0.9",
         "trackirpitch": "lookudanaraw * 0.35",
     }
+    # TrackIR 三行对应的键名与欧卡2 默认头部追踪绑定。
+    # 这三行的改写只在「没有头部追踪软件在运行」时临时借用；还原时绝不会把
+    # CrystalWheel 自己写入的改写值当成用户原值（见 _apply_profile / _restore_profile）。
+    TRACKIR_KEYS = ("mix:trackiron", "mix:trackiryaw", "mix:trackirpitch")
+    TRACKIR_DEFAULTS = {
+        "mix:trackiron": "trackir.device.active?0",
+        "mix:trackiryaw": "trackir.device.position.yaw?0",
+        "mix:trackirpitch": "trackir.device.position.pitch?0",
+    }
     PAD_LINES = [
         ("input:" + name,
          re.compile(rb'(config_lines\[\d+\]:\s*"input ' + re.escape(name.encode()) + rb'\s+`)([^`\r\n]*)(`")'),
@@ -1545,6 +1574,7 @@ class Ets2AutoSwitch:
         self.prof_orig: dict[str, dict[str, str]] = {}
         self.msg = ""
         self._lock = threading.RLock()
+        self._last_trackir_look: bool | None = None
         self._recover_previous()
 
     def _recover_previous(self) -> None:
@@ -1597,6 +1627,23 @@ class Ets2AutoSwitch:
             pass
 
     @classmethod
+    def _trackir_look_allowed(cls) -> bool:
+        """是否允许把 TrackIR 三行临时改写为右摇杆「绝对视角」。
+
+        PW_TRACKIR_LOOK=on/off 可强制开关；默认 auto：检测到 opentrack / TrackIR 等
+        头部追踪软件正在运行时不占用 TrackIR 轴，保留真正的头部追踪。
+        """
+        mode = os.environ.get("PW_TRACKIR_LOOK", "auto").strip().lower()
+        if mode in ("0", "off", "false", "no"):
+            return False
+        if mode in ("1", "on", "true", "yes"):
+            return True
+        try:
+            return not _headtrack_software_running()
+        except Exception:
+            return False
+
+    @classmethod
     def _token_of(cls, raw: bytes) -> str | None:
         m = cls.DEV_RE.search(raw)
         if not m:
@@ -1622,15 +1669,41 @@ class Ets2AutoSwitch:
                 pass
 
     @classmethod
-    def _apply_profile(cls, raw: bytes, orig: dict[str, str]) -> tuple[bytes, int]:
-        """把操控相关的输入/常量校正为虚拟手柄最佳值；orig 记录首次见到的原值。"""
+    def _apply_profile(cls, raw: bytes, orig: dict[str, str],
+                       apply_trackir: bool = True) -> tuple[bytes, int]:
+        """把操控相关的输入/常量校正为虚拟手柄最佳值；orig 记录首次见到的原值。
+
+        TrackIR 三行只在 apply_trackir=True 时借用为右摇杆绝对视角；它们的原值始终先记录，
+        且绝不把 CrystalWheel 自己写入的改写值当成用户原值（旧版本残留会被还原为默认绑定）。
+        """
         out = raw
         n = 0
+        # 先整理 TrackIR 三行的原值：历史版本可能把改写值写进了还原基线/残留存档里。
+        for key, rx, forced in cls.PAD_LINES:
+            if key not in cls.TRACKIR_KEYS or callable(forced):
+                continue
+            forced_s = forced.decode("utf-8", "replace")
+            if orig.get(key) == forced_s:
+                orig[key] = cls.TRACKIR_DEFAULTS[key]
+            if key in orig:
+                continue
+            m = rx.search(raw)
+            if not m:
+                continue
+            cur = m.group(2).decode("utf-8", "replace")
+            orig[key] = cls.TRACKIR_DEFAULTS[key] if cur == forced_s else cur
         for key, rx, forced in cls.PAD_LINES:
             m = rx.search(out)
             if not m:
                 continue
             want = forced(m.group(2)) if callable(forced) else forced
+            if key in cls.TRACKIR_KEYS and not apply_trackir:
+                # 不借用 TrackIR 轴：若存档里仍是我们上次留下的改写值，立即还原。
+                old = orig.get(key)
+                if old is not None and m.group(2) == want and m.group(2) != old.encode("utf-8"):
+                    out = rx.sub(lambda mm, o=old.encode("utf-8"): mm.group(1) + o + mm.group(3), out, count=1)
+                    n += 1
+                continue
             if m.group(2) == want:
                 continue
             if key not in orig:
@@ -1652,14 +1725,26 @@ class Ets2AutoSwitch:
         n = 0
         for key, rx, forced in cls.PAD_LINES:
             old = orig.get(key)
-            if old is None:
-                continue
             m = rx.search(out)
             if not m:
                 continue
+            if key in cls.TRACKIR_KEYS and not callable(forced):
+                forced_s = forced.decode("utf-8", "replace")
+                default_s = cls.TRACKIR_DEFAULTS[key]
+                # 旧状态里可能把改写值记成了“原值”：这种基线必须按默认绑定处理。
+                if old == forced_s:
+                    old = default_s
+                if old is None:
+                    # 没有任何原值记录但仍是我们的改写值：还原为欧卡2 默认头部追踪绑定。
+                    if m.group(2) == forced and m.group(2) != default_s.encode("utf-8"):
+                        out = rx.sub(lambda mm, o=default_s.encode("utf-8"): mm.group(1) + o + mm.group(3), out, count=1)
+                        n += 1
+                    continue
+            if old is None:
+                continue
             old_b = old.encode("utf-8")
             want = forced(old_b) if callable(forced) else forced
-            if m.group(2) != want:
+            if m.group(2) != want or m.group(2) == old_b:
                 continue
             out = rx.sub(lambda mm, o=old_b: mm.group(1) + o + mm.group(3), out, count=1)
             n += 1
@@ -1682,6 +1767,13 @@ class Ets2AutoSwitch:
         changed = 0
         failed = 0
         mapped = 0
+        trackir_look = self._trackir_look_allowed()
+        if self._last_trackir_look != trackir_look:
+            self._last_trackir_look = trackir_look
+            if trackir_look:
+                log("未检测到头部追踪软件：视野操控临时借用 TrackIR 轴（退出时还原）")
+            else:
+                log("保留 TrackIR 头部追踪：不占用头部追踪轴（检测到 opentrack / TrackIR 等软件，或已禁用）")
         for f in files:
             key = str(f)
             try:
@@ -1700,18 +1792,25 @@ class Ets2AutoSwitch:
                     po = self.prof_orig.get(key)
                     if po is None:
                         po = {}
-                    out, nlines = self._apply_profile(out, po)
+                    out, nlines = self._apply_profile(out, po, apply_trackir=trackir_look)
                     if nlines:
                         mapped += nlines
+                    if po and po != self.prof_orig.get(key):
                         self.prof_orig[key] = po
                     if cur == self.device_token and key not in self.orig:
                         # 存档原本已是 XInput 目标态（不是本次从 Di8 切过来的）：
                         # 以校正后的 XInput 映射作为还原基线，避免退出时还原成旧 Di8 的 joy.z。
+                        # 但 TrackIR 三行绝不进这个基线：否则会把改写值当成原值永久固化。
                         base = {}
                         for pkey, rx, _forced in self.PAD_LINES:
+                            if pkey in self.TRACKIR_KEYS:
+                                continue
                             mm = rx.search(out)
                             if mm:
                                 base[pkey] = mm.group(2).decode("utf-8", "replace")
+                        for tk in self.TRACKIR_KEYS:
+                            if tk in po:
+                                base[tk] = po[tk]
                         if base != self.prof_orig.get(key):
                             self.prof_orig[key] = base
                 if out != raw:
@@ -2996,7 +3095,7 @@ async def start_panel(app: web.Application, hub: Hub, port: int) -> bool:
 
 
 class _DiscoveryProtocol(asyncio.DatagramProtocol):
-    """响应手机 App 的局域网 UDP 探测，返回电脑端地址与端口（不含配对码）。"""
+    """响应手机 App 的局域网 UDP 探测，返回电脑端地址、端口与配对码（配对页可一键填入）。"""
 
     def __init__(self, hub: Hub) -> None:
         self.hub = hub
@@ -3022,6 +3121,7 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
             "app": app_id, "name": socket.gethostname(),
             "ip": self.hub.ip, "https_port": self.hub.https_port,
             "panel_port": self.hub.panel_port,
+            "pair": self.hub.pair,
             "alt_ips": list(dict.fromkeys(alt_ips)),
             "usb_ips": usb_ips,
             "link": getattr(self.hub, "usb_link", "wifi"),
@@ -3323,13 +3423,15 @@ td:last-child{color:#e0d0d8}
     <h3>快速上手</h3>
     <div class="steps">
       1. 先启动本程序，再打开欧卡2（虚拟 Xbox 360 手柄需在游戏启动前就位）。<br>
-      2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 后打开会自动搜到本电脑，输入上面的配对码连接一次，以后每次打开 App 自动连、全屏横屏驾驶；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」即可，仅一次）。<br>
+      2. 手机与电脑连同一个 Wi-Fi：安装 <b>CrystalWheel.apk</b> 后打开会自动搜到本电脑，点搜到的电脑会同时填入地址与配对码（也可点「一键填入配对码」，或从手机剪贴板读取），连接一次，以后每次打开 App 自动连、全屏横屏驾驶；若 USB 调试已开启但找不到设备，程序会自动重启 adb 服务重试；也可用手机扫码浏览器打开（若提示“连接不是私密连接”，点「高级 → 继续前往」即可，仅一次）。<br>
       3. 欧卡2 → <b>选项 → 控制器</b> → 选择 <code>Xbox 360 手柄（XInput）</code>（手柄会自动切换为 Crystal Wheel 虚拟手柄，退出程序自动还原，直接进游戏即可；若启动本程序时欧卡2 已在运行，重启游戏后生效）。<br>
       4. 若某项功能没反应：在「选项 → 控制器 → 按键绑定」里点一下该功能，再操作手机上的对应控件即可录入。<br>
       5. 手机端横握进入驾驶界面：左下角方向盘转向，方向盘左右两侧为左转灯（LB）/ 右转灯（RB），方向盘正上方与右侧「视野」对称的位置固定四个常用键（大灯 / 车道保持 / 喇叭 / 视角）；右下角踏板油门 / 刹车，油门上方滑块换挡（默认 N 空挡，与游戏内实际挡位自动同步），挡位左侧「－ / ＋」定速巡航，上方触控板控制视野，中央为车辆仪表盘和固定两行的功能按键（默认最后两格空位可自定义名字和键盘按键，小屏自动收起次要按键）。程序会自动读取你欧卡2 档案（controls.sii）中实际设置的按键并套用到手机端，改过键也不用逐项对照；可在手机端「设置 → 按键映射」重新同步或恢复默认。<br>
       6. 功能按键默认走欧卡2 键盘快捷键：双闪 F、雨刷 P、喇叭 H、手刹 空格、视角 9、大灯 L、短亮远光 J、爆闪灯 O、车道保持 Num0（小键盘 0）、ACC 巡航 C、换挡 右 Shift / 右 Ctrl、定速 Page Up / Page Down，需让游戏窗口保持焦点；键位不同可在手机端「设置 → 功能按键」把每个功能改成你游戏里的实际按键，中央两个空位可自定义名字与按键，并可添加自定义文字按键；同一页点「调整按键顺序」还能自由排列中央网格每个按键（空位、功能键与自定义按键）的位置，方向盘上方四键位置固定；小屏设备会自动收起次要按键，配置不丢失。<br>
       7. <b>车辆仪表盘与按键状态同步</b>：程序自动把随附的 <code>scs-telemetry.dll</code> 安装到游戏 <code>bin/win_x64/plugins/</code>，首次使用请重启一次欧卡2；进入驾驶后手机中央显示时速 / 转速 / 定速巡航 / 限速 / 油量续航，超过限速时时速表周围亮起红色呼吸光晕，双闪 / 转向灯 / 手刹 / 爆闪灯 / ACC 巡航 / 大灯档位 / 雨刷档位会随游戏内实际状态高亮（大灯显示 关/示宽/近光/远光，雨刷显示 关/间歇/慢/中/快；欧卡2 不提供车道保持数据，显示「—」）。<br>
       8. <b>视野操控</b>：触控板按住拖动 = 右摇杆视角（绝对角度，往哪拖视线就往哪转，拖得越远看得越偏）；手指一松，视线立即按设定的回正速度平滑回到正前方；灵敏度 / 松手回正速度（0.5s / 1s / 2s / 3s / 5s）/ 方向反转可在手机端「设置」里调。视野操控会临时改写存档里的视角 / TrackIR 映射，退出本程序自动还原。
+      9. <b>方向盘松手回正（仅卡车模式）</b>：手机端「设置 → 转向 → 方向盘回正速度」可选「自动」——按车速区间决定回正时间，默认车速越快回正越慢（如 0~30 km/h 约 0.8 秒、30~70 km/h 约 1.5 秒、70 km/h 以上约 2.5 秒），车速为 0 km/h 时不自动回正；每个速度区间的起止与回正秒数、回正时间上下限都可自定义；也可固定 0.5s / 1s / 2s / 3s / 5s；关闭「松手自动回正」则松手保持方向，可点仪表栏「方向盘回正」立即回正；其它驾驶预设保持原作者原有行为。<br>
+      10. <b>界面自由布局（仅卡车模式）</b>：手机端「设置 → 界面布局 → 调整界面位置与大小」。卡车模式下不再整体移动 / 缩放「功能按键区」「方向盘上方四键」两个按键容器，而是直接调整里面每个小按键 / 小组件（功能按键区每个键、方向盘上方四键、左右转向灯、巡航加减速、回正按钮、信息卡片）：可单独拖到任意位置、单独缩放（右下角圆点等比缩放；「精细调节」里可分别调宽度与高度），不受所属大区域约束；顶部栏、方向盘、仪表盘、转速条、仪表状态栏、视野操控、定速巡航、换挡、刹车、油门等大模块仍可调整；顶部编辑条可展开「精细调节」微调，自动保存；新增或删除自定义按键不会重置已调好的布局。其它驾驶预设保持原作者原有界面与行为。
     </div>
     <h3>手机操作 → 输出 → 欧卡2 绑定（默认键位）</h3>
     <table>

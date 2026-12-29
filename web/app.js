@@ -200,7 +200,52 @@ const UIE_LABELS = {
   actions: '功能按键区', look: '视野操控', cruise: '定速巡航加减速',
   gear: '换挡滑块', brake: '刹车踏板', throttle: '油门踏板',
 };
+/* ---- 模式范围：本构建的新功能仅在「卡车」模式生效；其它模式保持原作者行为 ---- */
+const PRESET_IDS = ['standard', 'truck', 'rally', 'track', 'offroad', 'casual'];
+const TRUCK_PRESET = 'truck';
+function isTruckMode() {
+  if (!cfg) return false;
+  if (cfg.preset === TRUCK_PRESET) return true;
+  // 「卡车」预设下微调滑杆后 preset 会变成 custom，此时按切换前的基准预设判断
+  return cfg.preset === 'custom' && (cfg.presetBase || TRUCK_PRESET) === TRUCK_PRESET;
+}
+// 卡车模式：去掉按键容器大模块（功能按键区 / 方向盘四键）的整体调整，改为里面每个小按键独立调整
+const UIE_KEYS_TRUCK = UIE_KEYS.filter((k) => k !== 'actions' && k !== 'wheelKeys');
+function currentUiModuleKeys() { return isTruckMode() ? UIE_KEYS_TRUCK : UIE_KEYS; }
+/* ---- 自动回正曲线（卡车模式）：车速区间 → 回正时间；默认车速越快回正越慢；0 km/h 不回正 ---- */
+const WHEEL_BACK_AUTO_DEFAULT = {
+  minSec: 0.3, maxSec: 5.0,
+  bands: [
+    { from: 0, to: 30, sec: 0.8 },
+    { from: 30, to: 70, sec: 1.5 },
+    { from: 70, to: 150, sec: 2.5 },
+  ],
+};
+function normalizeWheelBackAuto(raw) {
+  const d = WHEEL_BACK_AUTO_DEFAULT;
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const numOr = (v, dflt) => {
+    if (v === null || v === undefined || String(v).trim() === '') return dflt;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : dflt;
+  };
+  let minSec = +clamp(numOr(src.minSec, d.minSec), 0.1, 10).toFixed(2);
+  let maxSec = +clamp(numOr(src.maxSec, d.maxSec), 0.1, 15).toFixed(2);
+  if (maxSec < minSec) maxSec = minSec;
+  const srcBands = Array.isArray(src.bands) ? src.bands : [];
+  const bands = d.bands.map((db, i) => {
+    const b = (srcBands[i] && typeof srcBands[i] === 'object') ? srcBands[i] : {};
+    let from = +clamp(numOr(b.from, db.from), 0, 300).toFixed(1);
+    let to = +clamp(numOr(b.to, db.to), 0, 300).toFixed(1);
+    if (to <= from) to = Math.min(300, +(from + 1).toFixed(1));
+    const sec = +clamp(numOr(b.sec, db.sec), minSec, maxSec).toFixed(2);
+    return { from, to, sec };
+  });
+  return { minSec, maxSec, bands };
+}
 const UIE_XY_MAX = 0.45, UIE_S_MIN = 0.55, UIE_S_MAX = 2.0;
+// 小按键 / 小组件的宽度与高度分别可调（各自独立倍率）
+const UIE_W_MIN = 0.35, UIE_W_MAX = 2.5;
 function defaultUiLayout() {
   const o = {};
   UIE_KEYS.forEach((k) => { o[k] = { x: 0, y: 0, s: 1 }; });
@@ -219,6 +264,90 @@ function normalizeUiLayout(raw) {
     };
   });
   return out;
+}
+/* ---- 大模块内部的小按键 / 小组件：同样支持单独调位置与大小 ---- */
+const UIE_ITEM_STATIC = [
+  { key: 'btn:center', sel: '#centerBtn', label: '回正按钮' },
+  { key: 'btn:turnL', sel: '.turn-btn.left', label: '左转向灯' },
+  { key: 'btn:turnR', sel: '.turn-btn.right', label: '右转向灯' },
+  { key: 'cc:cruisedown', sel: '.cc-btn[data-key="cruisedown"]', label: '巡航减速键' },
+  { key: 'cc:cruiseup', sel: '.cc-btn[data-key="cruiseup"]', label: '巡航加速键' },
+  { key: 'tile:cruise', sel: '#tileCruise', label: '卡片·定速巡航' },
+  { key: 'tile:limit', sel: '#tileLimit', label: '卡片·限速' },
+  { key: 'tile:lane', sel: '#tileLane', label: '卡片·车道保持' },
+  { key: 'tile:fuel', sel: '#tileFuel', label: '卡片·油量续航' },
+];
+const UIE_ITEM_KEY_RE = /^(act:[0-9A-Za-z_]{1,24}|btn:(center|turnL|turnR)|cc:(cruisedown|cruiseup)|tile:(cruise|limit|lane|fuel))$/;
+function isUiItemKey(k) { return typeof k === 'string' && UIE_ITEM_KEY_RE.test(k); }
+function normalizeUiItems(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  Object.keys(raw).forEach((k) => {
+    const v = raw[k];
+    if (!isUiItemKey(k) || !v || typeof v !== 'object') return;
+    const numOr = (x, dflt) => {
+      if (x === null || x === undefined || String(x).trim() === '') return dflt;
+      const n = Number(x);
+      return Number.isFinite(n) ? n : dflt;
+    };
+    const legacy = numOr(v.s, 1);
+    const w = numOr(v.w, legacy);
+    const h = numOr(v.h, legacy);
+    out[k] = {
+      x: +clamp(+v.x || 0, -UIE_XY_MAX, UIE_XY_MAX).toFixed(4),
+      y: +clamp(+v.y || 0, -UIE_XY_MAX, UIE_XY_MAX).toFixed(4),
+      w: +clamp(w, UIE_W_MIN, UIE_W_MAX).toFixed(3),
+      h: +clamp(h, UIE_W_MIN, UIE_W_MAX).toFixed(3),
+    };
+  });
+  return out;
+}
+function uiItemElements(key) {
+  if (!isUiItemKey(key)) return [];
+  if (key.indexOf('act:') === 0) {
+    const id = key.slice(4);
+    return Array.from(document.querySelectorAll('.act[data-oid="' + id + '"]'));
+  }
+  const st = UIE_ITEM_STATIC.find((x) => x.key === key);
+  return st ? Array.from(document.querySelectorAll(st.sel)) : [];
+}
+function uiItemLabel(key) {
+  if (key.indexOf('act:') === 0) {
+    const els = uiItemElements(key);
+    if (els.length) {
+      const t = els[0].querySelector('.act-txt');
+      const s = t ? (t.textContent || '').trim() : '';
+      if (s) return '按键·' + s;
+    }
+    const m = candMeta(key.slice(4));
+    return '按键·' + (m ? m.label : key.slice(4));
+  }
+  const st = UIE_ITEM_STATIC.find((x) => x.key === key);
+  return st ? st.label : key;
+}
+function uiItemKeys() {
+  const out = [];
+  const seen = new Set();
+  document.querySelectorAll('#wheelKeys .act, #actions .act').forEach((el) => {
+    const id = el.dataset.oid;
+    if (id && !seen.has('act:' + id)) { seen.add('act:' + id); out.push('act:' + id); }
+  });
+  UIE_ITEM_STATIC.forEach((it) => {
+    if (!seen.has(it.key) && document.querySelector(it.sel)) { seen.add(it.key); out.push(it.key); }
+  });
+  return out;
+}
+function uiLabel(key) {
+  if (UIE_LABELS[key]) return UIE_LABELS[key];
+  return isUiItemKey(key) ? uiItemLabel(key) : key;
+}
+function uiStoreFor(key) {
+  if (isUiItemKey(key)) {
+    if (!cfg.uiItems) cfg.uiItems = {};
+    return cfg.uiItems;
+  }
+  if (!cfg.uiLayout) cfg.uiLayout = defaultUiLayout();
+  return cfg.uiLayout;
 }
 function defaultActionOrder(custom) {
   // 自定义按键排在内置键之后、两个空位之前；空位始终默认最末
@@ -293,12 +422,17 @@ function normalizeActionOrder(raw, custom, wheelKeys, candidates) {
 function defaultCfg() {
   return Object.assign({}, DEFAULT_CFG, {
     keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], candidates: [], slotLabels: ['', ''],
-    wheelKeys: WHEEL_KEYS.slice(), actionOrder: defaultActionOrder([]), uiLayout: defaultUiLayout()
+    wheelKeys: WHEEL_KEYS.slice(), actionOrder: defaultActionOrder([]), uiLayout: defaultUiLayout(), uiItems: {},
+    wheelBackAuto: normalizeWheelBackAuto(DEFAULT_CFG.wheelBackAuto)
   });
 }
 
 const DEFAULT_CFG = {
-  preset: 'truck', lock: 1080, deadzone: 0, curve: 1.0, pedalCurve: 1.0, autoCenter: true,
+  preset: 'truck', presetBase: 'truck', lock: 1080, deadzone: 0, curve: 1.0, pedalCurve: 1.0, autoCenter: true,
+  // 方向盘松手回正速度：'auto' 按车速区间自动（默认车速越快回正越慢；0 km/h 不回正），也可选 0.5/1/2/3/5 秒
+  wheelBack: 'auto',
+  // 自动回正曲线：速度区间 → 回正时间（秒），并限制最快/最慢回正时间（仅卡车模式生效）
+  wheelBackAuto: WHEEL_BACK_AUTO_DEFAULT,
   // 可变转向比：低速 1.0 保持 1:1 线性，高速平滑升到 varMax（转向比越大，同样转角输出越小、越稳）
   varRatio: true, varMax: 1.6,
   accent: '#ffa1d6', accent2: '#c3b1ff', theme: 'sakura', gear: 'N', gearInit: true,
@@ -313,6 +447,8 @@ const DEFAULT_CFG = {
   brakeX: 0, thrX: 0,
   // 界面自由布局：方向盘 / 仪表盘 / 刹车 / 油门 各自的位置（屏幕宽高比例）与缩放
   uiLayout: defaultUiLayout(),
+  // 大模块内部小按键 / 小组件的独立布局（键：act:<动作id> / btn:center / btn:turnL / btn:turnR / cc:cruisedown / cc:cruiseup / tile:*）
+  uiItems: {},
   // 功能按键映射（动作 id → 键盘键 id）、自定义按键、用户新增备选按键、空位名字、方向盘上方与中央按键布局
   keymap: Object.assign({}, DEFAULT_KEYMAP), custom: [], candidates: [], slotLabels: ['', ''],
   wheelKeys: WHEEL_KEYS.slice(), actionOrder: ACTION_ORDER_DEFAULT.slice()
@@ -394,6 +530,13 @@ function loadCfg() {
       c.varRatio = c.varRatio !== false;
       c.varMax = clamp(+c.varMax || 1.6, 1, 2.5);
       c.autoCenter = c.autoCenter !== false;
+      c.wheelBack = (c.wheelBack === 'auto' || c.wheelBack === '' || c.wheelBack === undefined || c.wheelBack === null)
+        ? 'auto' : clamp(+c.wheelBack || 1, 0.2, 8);
+      c.wheelBackAuto = normalizeWheelBackAuto(o.wheelBackAuto);
+      // 基准预设：用于「卡车模式」判断（在卡车预设下微调参数变成 custom 时仍按卡车处理）
+      if (PRESET_IDS.indexOf(c.preset) >= 0) c.presetBase = c.preset;
+      else if (c.preset === 'custom') c.presetBase = PRESET_IDS.indexOf(o.presetBase) >= 0 ? o.presetBase : TRUCK_PRESET;
+      else c.presetBase = TRUCK_PRESET;
       c.lookSens = clamp(+c.lookSens || 1.4, 0.4, 3);
       c.lookBack = clamp(+c.lookBack || 1, 0.2, 8);
       c.lookFlipX = !!c.lookFlipX;
@@ -407,6 +550,7 @@ function loadCfg() {
       c.brakeX = clamp(+c.brakeX || 0, 0, 140);
       c.thrX = clamp(+c.thrX || 0, 0, 140);
       c.uiLayout = normalizeUiLayout(o.uiLayout);
+      c.uiItems = normalizeUiItems(o.uiItems);
       // 两者互斥：同时开启时以陀螺仪转向为准（用户最后一次保存的选择）
       if (c.gyroSteer) c.gyroLook = false;
       if (!HEX_RE.test(c.accent || '')) c.accent = DEFAULT_CFG.accent;
@@ -627,6 +771,7 @@ window.addEventListener('unhandledrejection', (e) => {
 /* ================= 运行状态 ================= */
 let wheelAngle = 0;            // 屏幕方向盘当前转角（度，右正左负）
 let wheelTouching = false;     // 手指是否正按在方向盘上
+let wheelRet = null;           // 方向盘松手回正动画 {a0, t0, dur}；null = 未在回正
 let steerTarget = 0, steerDisp = 0;   // -1..1
 let brake = 0, throttle = 0;      // 原始 0..1
 let brakeOut = 0, thrOut = 0;     // 经踏板曲线后的输出
@@ -678,6 +823,50 @@ function computeSteer() {
 }
 function applyPedal(v) {
   return Math.pow(clamp(v, 0, 1), cfg.pedalCurve);
+}
+/* ================= 方向盘松手回正（仅卡车模式；自动模式按车速区间，0 km/h 不回正） ================= */
+const WHEEL_BACK_NO_TELE = 1.0; // 秒：仪表遥测未就绪时的折中回正时间（仍受上下限约束）
+const WHEEL_BACK_ZERO_KMH = 0.05; // km/h：≤ 此值视为停车（自动模式下不自动回正）
+function wheelReturnSpeedKmh() {
+  if (!(tele && tele.state === 'ok')) return null;   // 遥测未就绪：速度未知
+  const v = +tele.speed;
+  return Number.isFinite(v) ? Math.max(0, v) : 0;
+}
+function wheelReturnHeldAtZero() {
+  if (!isTruckMode() || cfg.wheelBack !== 'auto') return false;
+  const spd = wheelReturnSpeedKmh();
+  return spd !== null && spd <= WHEEL_BACK_ZERO_KMH;  // 自动模式：车速为 0 时不自动回正
+}
+function wheelReturnSeconds() {
+  const auto = normalizeWheelBackAuto(cfg.wheelBackAuto);
+  if (cfg.wheelBack !== 'auto') return clamp(+cfg.wheelBack || 1, 0.2, 8);
+  const spd = wheelReturnSpeedKmh();
+  if (spd === null) return clamp(WHEEL_BACK_NO_TELE, auto.minSec, auto.maxSec);
+  if (spd <= WHEEL_BACK_ZERO_KMH) return 0;          // 0 km/h → 不回正
+  // 按玩家设定的速度区间匹配；不在任何区间内时取最近的一段
+  let hit = auto.bands.find((b) => spd >= b.from && spd < b.to);
+  if (!hit) {
+    let best = null, bestD = Infinity;
+    auto.bands.forEach((b) => {
+      const d = spd < b.from ? b.from - spd : (spd > b.to ? spd - b.to : 0);
+      if (d < bestD) { bestD = d; best = b; }
+    });
+    hit = best;
+  }
+  if (!hit) return clamp(WHEEL_BACK_NO_TELE, auto.minSec, auto.maxSec);
+  return clamp(+hit.sec || WHEEL_BACK_NO_TELE, auto.minSec, auto.maxSec);
+}
+function startWheelReturn(now) {
+  if (!isTruckMode()) { wheelRet = null; return; }
+  if (!cfg.autoCenter || wheelTouching || Math.abs(wheelAngle) < 0.01 || wheelReturnHeldAtZero()) { wheelRet = null; return; }
+  const sec = wheelReturnSeconds();
+  if (!(sec > 0)) { wheelRet = null; return; }
+  wheelRet = { a0: wheelAngle, t0: now, dur: Math.max(80, sec * 1000) };
+}
+function restartWheelReturn() {
+  if (!isTruckMode()) { wheelRet = null; return; }
+  if (cfg.autoCenter && !wheelTouching && Math.abs(wheelAngle) > 0.01) startWheelReturn(performance.now());
+  else wheelRet = null;
 }
 
 /* ================= SVG 通用弧线 ================= */
@@ -752,6 +941,7 @@ function setupWheel() {
     try { el.setPointerCapture(wheelPointer); } catch (_) {}
     el.classList.add('active');
     wheelTouching = true;
+    wheelRet = null;
     lastAng = angleOf(e);
     nearCenter = nearOf(d);
   });
@@ -785,7 +975,8 @@ function setupWheel() {
     wheelPointer = null;
     wheelTouching = false;
     el.classList.remove('active');
-    // 松手：autoCenter 由主循环平滑回正；关闭时保持当前方向
+    // 松手：autoCenter 打开时按「方向盘回正速度」（自动=按车速）平滑回正；关闭时保持当前方向
+    if (cfg.autoCenter) startWheelReturn(performance.now()); else wheelRet = null;
     quickSteer(true);
   };
   el.addEventListener('pointerup', end);
@@ -795,6 +986,7 @@ function setupWheel() {
 function centerWheel() {
   if (cfg.gyroSteer) { calibrateGyro(); return; }
   wheelAngle = 0;
+  wheelRet = null;
   steerTarget = 0;
   steerDisp = 0;
   updateWheelVisual(true);
@@ -1141,20 +1333,87 @@ let uiEdit = null;
 let uiEditPrevSteerMode = null;
 function uiBlockEl(key) {
   const sel = UIE_SELECT[key];
-  return sel ? document.querySelector(sel) : null;
+  if (sel) return document.querySelector(sel);
+  return uiItemElements(key)[0] || null;
+}
+function rebuildUiTargetOptions() {
+  const targetSel = $('uiTargetSel');
+  if (!targetSel) return;
+  const cur = uiEdit ? uiEdit.sel : '';
+  targetSel.innerHTML = '';
+  const g1 = document.createElement('optgroup');
+  g1.label = isTruckMode() ? '大模块（不含按键容器）' : '大模块';
+  currentUiModuleKeys().forEach((k) => {
+    const o = document.createElement('option');
+    o.value = k; o.textContent = UIE_LABELS[k] || k; g1.appendChild(o);
+  });
+  targetSel.appendChild(g1);
+  const items = isTruckMode() ? uiItemKeys() : [];
+  if (items.length) {
+    const g2 = document.createElement('optgroup');
+    g2.label = '小按键 / 小组件（可单独移动缩放）';
+    items.forEach((k) => {
+      const o = document.createElement('option');
+      o.value = k; o.textContent = uiItemLabel(k); g2.appendChild(o);
+    });
+    targetSel.appendChild(g2);
+  }
+  if (cur && Array.from(targetSel.options).some((o) => o.value === cur)) targetSel.value = cur;
+}
+function syncUiModuleAttrs() {
+  // 按键容器 actions / wheelKeys 只在非卡车模式作为大模块参与调整；卡车模式改为每个小按键独立调整
+  ['actions', 'wheelKeys'].forEach((k) => {
+    const el = document.querySelector(UIE_SELECT[k]);
+    if (!el) return;
+    if (isTruckMode()) {
+      el.removeAttribute('data-uie'); el.removeAttribute('data-uie-label');
+    } else if (!el.hasAttribute('data-uie')) {
+      el.setAttribute('data-uie', k); el.setAttribute('data-uie-label', UIE_LABELS[k] || k);
+    }
+  });
 }
 function applyUiLayout() {
   if (!cfg.uiLayout) cfg.uiLayout = defaultUiLayout();
+  if (!cfg.uiItems) cfg.uiItems = {};
   const W = window.innerWidth || 1, H = window.innerHeight || 1;
   const root = document.documentElement.style;
   let custom = false;
+  const keys = currentUiModuleKeys();
+  // 先复位全部大模块变量（切换预设后不残留上一种模式的位移/缩放）
   UIE_KEYS.forEach((k) => {
+    root.setProperty('--uie-' + k + '-x', '0px');
+    root.setProperty('--uie-' + k + '-y', '0px');
+    root.setProperty('--uie-' + k + '-s', '1');
+  });
+  keys.forEach((k) => {
     const it = cfg.uiLayout[k] || { x: 0, y: 0, s: 1 };
     root.setProperty('--uie-' + k + '-x', ((+it.x || 0) * W).toFixed(1) + 'px');
     root.setProperty('--uie-' + k + '-y', ((+it.y || 0) * H).toFixed(1) + 'px');
     root.setProperty('--uie-' + k + '-s', String(+it.s || 1));
     if (Math.abs(+it.x || 0) > 1e-4 || Math.abs(+it.y || 0) > 1e-4 || Math.abs((+it.s || 1) - 1) > 1e-3) custom = true;
   });
+  // 内部小按键 / 小组件：按钮会被动态重建，所以每次统一重设（用独立 translate/scale 属性，不覆盖按下时的 transform）
+  document.querySelectorAll('.act, #centerBtn, .turn-btn, .cc-btn, .tile').forEach((el) => {
+    el.style.removeProperty('translate');
+    el.style.removeProperty('scale');
+  });
+  if (isTruckMode()) {
+    Object.keys(cfg.uiItems).forEach((k) => {
+      const it = cfg.uiItems[k];
+      if (!it) return;
+      const x = +it.x || 0, y = +it.y || 0;
+      const legacyS = (it.s === undefined || it.s === null) ? 1 : (+it.s || 1);
+      const w = (it.w === undefined || it.w === null) ? legacyS : (+it.w || 1);
+      const h = (it.h === undefined || it.h === null) ? legacyS : (+it.h || 1);
+      if (Math.abs(x) < 1e-4 && Math.abs(y) < 1e-4 && Math.abs(w - 1) < 1e-3 && Math.abs(h - 1) < 1e-3) return;
+      uiItemElements(k).forEach((el) => {
+        if (Math.abs(x) > 1e-4 || Math.abs(y) > 1e-4) el.style.translate = (x * W).toFixed(1) + 'px ' + (y * H).toFixed(1) + 'px';
+        if (Math.abs(w - 1) > 1e-3 || Math.abs(h - 1) > 1e-3) el.style.scale = w + ' ' + h;
+        custom = true;
+      });
+    });
+  }
+  syncUiModuleAttrs();
   document.body.classList.toggle('ui-custom', custom);
 }
 function uiFineSetText(id, text) {
@@ -1163,13 +1422,24 @@ function uiFineSetText(id, text) {
 }
 function syncUiFine() {
   const key = uiEdit && uiEdit.sel;
-  const it = (key && cfg.uiLayout && cfg.uiLayout[key]) || { x: 0, y: 0, s: 1 };
+  const item = !!key && isUiItemKey(key);
+  const it = (key && uiStoreFor(key)[key]) || (item ? { x: 0, y: 0, w: 1, h: 1 } : { x: 0, y: 0, s: 1 });
   const W = window.innerWidth || 1, H = window.innerHeight || 1;
   const xEl = $('uiFineX'), yEl = $('uiFineY'), sEl = $('uiFineS');
+  const wEl = $('uiFineW'), hEl = $('uiFineH');
   const act = document.activeElement;
   if (xEl && act !== xEl) xEl.value = String(+it.x || 0);
   if (yEl && act !== yEl) yEl.value = String(+it.y || 0);
-  if (sEl && act !== sEl) sEl.value = String(+it.s || 1);
+  if (sEl && !item && act !== sEl) sEl.value = String(+it.s || 1);
+  const legacyS = (it.s === undefined || it.s === null) ? 1 : (+it.s || 1);
+  const wv = (it.w === undefined || it.w === null) ? legacyS : (+it.w || 1);
+  const hv = (it.h === undefined || it.h === null) ? legacyS : (+it.h || 1);
+  if (wEl && act !== wEl) wEl.value = String(wv);
+  if (hEl && act !== hEl) hEl.value = String(hv);
+  const sRow = $('uiFineSRow'), wRow = $('uiFineWRow'), hRow = $('uiFineHRow');
+  if (sRow) sRow.classList.toggle('hidden', item);
+  if (wRow) wRow.classList.toggle('hidden', !item);
+  if (hRow) hRow.classList.toggle('hidden', !item);
   const px = (v, span) => {
     const n = Math.round((+v || 0) * span);
     return (n > 0 ? '+' : '') + n + 'px';
@@ -1177,24 +1447,36 @@ function syncUiFine() {
   uiFineSetText('uiFineXVal', px(it.x, W));
   uiFineSetText('uiFineYVal', px(it.y, H));
   uiFineSetText('uiFineSVal', ((+it.s || 1).toFixed(2)) + '×');
-  uiFineSetText('uiFineName', key ? (UIE_LABELS[key] || key) : '先点选一个模块');
+  uiFineSetText('uiFineWVal', (wv.toFixed(2)) + '×');
+  uiFineSetText('uiFineHVal', (hv.toFixed(2)) + '×');
+  uiFineSetText('uiFineName', key ? uiLabel(key) : '先点选一个模块');
   const sel = $('uiTargetSel');
   if (sel && key && sel.value !== key) sel.value = key;
 }
 function selectUiBlock(key) {
-  if (!uiEdit || !cfg.uiLayout || !cfg.uiLayout[key]) return;
+  if (!uiEdit) return;
+  if (isUiItemKey(key)) { if (!uiItemElements(key).length) return; }
+  else if (!cfg.uiLayout || !cfg.uiLayout[key]) return;
   uiEdit.sel = key;
   document.querySelectorAll('[data-uie].uie-sel').forEach((n) => n.classList.remove('uie-sel'));
-  const el = uiBlockEl(key);
-  if (el) el.classList.add('uie-sel');
+  if (isUiItemKey(key)) uiItemElements(key).forEach((n) => n.classList.add('uie-sel'));
+  else { const el = uiBlockEl(key); if (el) el.classList.add('uie-sel'); }
   syncUiFine();
 }
 function applyUiFineField(field, raw, commit) {
   const key = uiEdit && uiEdit.sel;
-  if (!key || !cfg.uiLayout || !cfg.uiLayout[key]) return;
-  const it = cfg.uiLayout[key];
+  if (!key) return;
+  if (!isUiItemKey(key) && (!cfg.uiLayout || !cfg.uiLayout[key])) return;
+  const item = isUiItemKey(key);
+  const store = uiStoreFor(key);
+  if (!store[key]) store[key] = item ? { x: 0, y: 0, w: 1, h: 1 } : { x: 0, y: 0, s: 1 };
+  const it = store[key];
   if (field === 's') {
-    it.s = +clamp(+raw || 1, UIE_S_MIN, UIE_S_MAX).toFixed(3);
+    const s = +clamp(+raw || 1, UIE_S_MIN, UIE_S_MAX).toFixed(3);
+    if (item) { it.w = s; it.h = s; } else it.s = s;
+  } else if (field === 'w' || field === 'h') {
+    if (!item) return;
+    it[field] = +clamp(+raw || 1, UIE_W_MIN, UIE_W_MAX).toFixed(3);
   } else {
     it[field] = +clamp(+raw || 0, -UIE_XY_MAX, UIE_XY_MAX).toFixed(4);
   }
@@ -1227,7 +1509,8 @@ function enterUiLayoutEdit() {
   const bar = $('uiEditBar');
   if (bar) bar.classList.remove('hidden');
   toggleUiFine(false);
-  UIE_KEYS.forEach((k) => {
+  syncUiModuleAttrs();
+  currentUiModuleKeys().forEach((k) => {
     const el = uiBlockEl(k);
     if (!el) return;
     if (!el.hasAttribute('data-uie')) {
@@ -1242,10 +1525,31 @@ function enterUiLayoutEdit() {
       el.appendChild(h);
     }
   });
+  // 内部小按键 / 小组件（功能按键区与方向盘上方四键的每个按键、转向灯、巡航加减速、回正按钮、信息卡片）
+  if (isTruckMode()) {
+    uiItemKeys().forEach((k) => {
+      uiItemElements(k).forEach((el) => {
+        if (!el.hasAttribute('data-uie')) {
+          el.setAttribute('data-uie', k);
+          el.setAttribute('data-uie-label', uiLabel(k));
+        }
+        if (!el.querySelector('.uie-resize')) {
+          const h = document.createElement('span');
+          h.className = 'uie-resize';
+          h.setAttribute('aria-hidden', 'true');
+          h.textContent = '⤡';
+          el.appendChild(h);
+        }
+      });
+    });
+  }
+  rebuildUiTargetOptions();
   uiEdit = { sel: '', key: '', pid: null, mode: '', el: null };
   const def = (uiBlockEl('wheel') || uiBlockEl('gauge')) ? 'wheel' : UIE_KEYS[0];
   selectUiBlock(def);
-  toast('点选任意模块拖动改位置 · 拖右下角圆点或展开顶部「精细调节」改大小');
+  toast(isTruckMode()
+    ? '点选任意小按键 / 小组件（或大模块）拖动改位置 · 拖右下角圆点等比缩放，展开顶部「精细调节」可分别调宽度 / 高度'
+    : '点选任意模块拖动改位置 · 拖右下角圆点或展开顶部「精细调节」改大小');
 }
 function exitUiLayoutEdit(save) {
   if (!uiEdit) return;
@@ -1260,6 +1564,9 @@ function exitUiLayoutEdit(save) {
   toggleUiFine(false);
   document.querySelectorAll('.uie-resize').forEach((n) => n.remove());
   document.querySelectorAll('[data-uie].uie-sel').forEach((n) => n.classList.remove('uie-sel'));
+  document.querySelectorAll('[data-uie^="act:"],[data-uie^="btn:"],[data-uie^="cc:"],[data-uie^="tile:"]').forEach((n) => {
+    n.removeAttribute('data-uie'); n.removeAttribute('data-uie-label');
+  });
   if (uiEditPrevSteerMode === 'gyro') {
     cfg.steerMode = 'gyro'; cfg.gyroSteer = true; cfg.gyroLook = false;
     if (typeof syncGyroLook === 'function') syncGyroLook();
@@ -1273,28 +1580,22 @@ function exitUiLayoutEdit(save) {
 }
 function resetUiLayout() {
   cfg.uiLayout = defaultUiLayout();
+  cfg.uiItems = {};
   applyUiLayout();
-  if (uiEdit) syncUiFine();
+  if (uiEdit) { rebuildUiTargetOptions(); syncUiFine(); }
   saveCfg();
   toast('界面布局已恢复默认');
 }
 function setupUiLayoutEdit() {
   // 顶部下拉选择目标模块（元素被其他模块遮住时也能选到）
   const targetSel = $('uiTargetSel');
-  if (targetSel && !targetSel.options.length) {
-    UIE_KEYS.forEach((k) => {
-      const o = document.createElement('option');
-      o.value = k;
-      o.textContent = UIE_LABELS[k] || k;
-      targetSel.appendChild(o);
-    });
-    targetSel.addEventListener('change', () => { selectUiBlock(targetSel.value); });
-  }
+  rebuildUiTargetOptions();
+  if (targetSel) targetSel.addEventListener('change', () => { selectUiBlock(targetSel.value); });
   // 顶部精细调节栏：展开/收起
   const fineToggle = $('uiFineToggle');
   if (fineToggle) fineToggle.addEventListener('click', () => toggleUiFine());
-  // 三条滑块：左右 / 上下 / 大小
-  [['uiFineX', 'x'], ['uiFineY', 'y'], ['uiFineS', 's']].forEach(([id, field]) => {
+  // 滑块：左右 / 上下 / 大小（大模块）/ 宽度 / 高度（小按键与小组件分别可调）
+  [['uiFineX', 'x'], ['uiFineY', 'y'], ['uiFineS', 's'], ['uiFineW', 'w'], ['uiFineH', 'h']].forEach(([id, field]) => {
     const el = $(id);
     if (!el) return;
     el.addEventListener('input', () => applyUiFineField(field, +el.value, false));
@@ -1306,10 +1607,15 @@ function setupUiLayoutEdit() {
       if (!uiEdit || !uiEdit.sel) return;
       const field = btn.getAttribute('data-uie-field');
       const dir = +btn.getAttribute('data-dir') || 0;
-      const it = cfg.uiLayout && cfg.uiLayout[uiEdit.sel];
+      const item = isUiItemKey(uiEdit.sel);
+      const store = uiStoreFor(uiEdit.sel);
+      if (!store[uiEdit.sel]) store[uiEdit.sel] = item ? { x: 0, y: 0, w: 1, h: 1 } : { x: 0, y: 0, s: 1 };
+      const it = store[uiEdit.sel];
       if (!it || !field) return;
-      const step = field === 's' ? 0.02 : 0.004;
-      applyUiFineField(field, (+it[field] || 0) + dir * step, true);
+      const isScale = field === 's' || field === 'w' || field === 'h';
+      const step = isScale ? 0.02 : 0.004;
+      const base = isScale ? (+it[field] || 1) : (+it[field] || 0);
+      applyUiFineField(field, base + dir * step, true);
     });
   });
   const onDown = (e) => {
@@ -1318,18 +1624,25 @@ function setupUiLayoutEdit() {
     const hit = e.target && e.target.closest ? e.target.closest('[data-uie]') : null;
     if (!hit) return;
     let el = hit, key = hit.getAttribute('data-uie');
-    // 兼容：万一某元素仍带旧 data-uie，映射到实际受控节点
-    if (!UIE_SELECT[key] || uiBlockEl(key) !== hit) {
+    // 内部小按键 / 小组件：直接用它的 item key，不再映射回父模块
+    if (isUiItemKey(key)) {
+      if (!uiItemElements(key).length) return;
+    } else if (!UIE_SELECT[key] || uiBlockEl(key) !== hit) {
+      // 兼容：万一某元素仍带旧 data-uie，映射到实际受控节点
       const controlled = Object.keys(UIE_SELECT).find((k) => uiBlockEl(k) === hit || (uiBlockEl(k) && uiBlockEl(k).contains(hit)));
       if (!controlled) return;
       key = controlled;
       el = uiBlockEl(key);
     }
-    if (!key || !cfg.uiLayout || !cfg.uiLayout[key]) return;
+    if (!key) return;
+    if (!isUiItemKey(key) && (!cfg.uiLayout || !cfg.uiLayout[key])) return;
+    const store = uiStoreFor(key);
+    const isItem = isUiItemKey(key);
+    if (!store[key]) store[key] = isItem ? { x: 0, y: 0, w: 1, h: 1 } : { x: 0, y: 0, s: 1 };
     e.preventDefault();
     e.stopPropagation();
     selectUiBlock(key);
-    const cur = cfg.uiLayout[key];
+    const cur = store[key];
     const r = el.getBoundingClientRect();
     const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     const d0 = Math.hypot(e.clientX - cx, e.clientY - cy);
@@ -1337,11 +1650,14 @@ function setupUiLayoutEdit() {
     uiEdit = {
       sel: key,
       key,
+      store,
       pid: e.pointerId,
       el,
       mode: isHandle ? 'scale' : 'move',
       x0: e.clientX, y0: e.clientY,
       lx: +cur.x || 0, ly: +cur.y || 0, ls: +cur.s || 1,
+      lw: (cur.w === undefined || cur.w === null) ? ((cur.s === undefined || cur.s === null) ? 1 : (+cur.s || 1)) : (+cur.w || 1),
+      lh: (cur.h === undefined || cur.h === null) ? ((cur.s === undefined || cur.s === null) ? 1 : (+cur.s || 1)) : (+cur.h || 1),
       cx, cy, d0: Math.max(24, d0),
     };
     try { el.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1351,7 +1667,7 @@ function setupUiLayoutEdit() {
     if (!uiEdit || uiEdit.pid === null || e.pointerId !== uiEdit.pid || !uiEdit.key) return;
     e.preventDefault();
     e.stopPropagation();
-    const it = cfg.uiLayout[uiEdit.key];
+    const it = uiEdit.store && uiEdit.store[uiEdit.key];
     if (!it) return;
     const W = window.innerWidth || 1, H = window.innerHeight || 1;
     if (uiEdit.mode === 'move') {
@@ -1360,7 +1676,14 @@ function setupUiLayoutEdit() {
     } else {
       const d = Math.hypot(e.clientX - uiEdit.cx, e.clientY - uiEdit.cy);
       const ratio = Math.max(0.05, d / uiEdit.d0);
-      it.s = +clamp(uiEdit.ls * ratio, UIE_S_MIN, UIE_S_MAX).toFixed(3);
+      if (isUiItemKey(uiEdit.key)) {
+        // 拖右下角圆点：小按键 / 小组件整体等比缩放（宽高一起变）；要分别调长宽请用精细调节里的宽度 / 高度滑块
+        it.w = +clamp(uiEdit.lw * ratio, UIE_W_MIN, UIE_W_MAX).toFixed(3);
+        it.h = +clamp(uiEdit.lh * ratio, UIE_W_MIN, UIE_W_MAX).toFixed(3);
+        if ('s' in it) delete it.s;
+      } else {
+        it.s = +clamp(uiEdit.ls * ratio, UIE_S_MIN, UIE_S_MAX).toFixed(3);
+      }
     }
     applyUiLayout();
     syncUiFine();
@@ -2205,12 +2528,15 @@ function renderActions() {
   applyResponsiveActions();
   invalidateSyncNodes();
   syncActionStates(true);
+  // 按键 DOM 是重建的，内联位移/缩放会丢；这里统一按已保存布局重新应用，避免新增/删改按键后看起来“布局被重置”
+  try { applyUiLayout(); } catch (_) {}
 }
 function renderLayout() {
   renderWheelKeys();
   renderActions();
   updateKeyLabelsOnStatic();
   renderOptionalTray();
+  try { applyUiLayout(); } catch (_) {}
 }
 /* ---------- 屏幕尺寸自适应：小屏自动收起一行（或两行）次要按键，不丢配置 ---------- */
 function screenTier() {
@@ -3093,10 +3419,24 @@ function frame(now) {
   const dt = clamp(now - lastFrame, 1, 100);
   lastFrame = now;
 
-  // 松手自动回正：屏幕方向盘平滑弹回中间
-  if (cfg.autoCenter && !wheelTouching && wheelAngle !== 0) {
-    wheelAngle += (0 - wheelAngle) * (1 - Math.pow(0.5, dt / 70));
-    if (Math.abs(wheelAngle) < 0.05) wheelAngle = 0;
+  if (!isTruckMode()) {
+    // 非卡车模式（越野 / 标准 / 赛道 / 拉力 / 轻松）：保持原作者原有的回正行为，不受本构建新增设置影响
+    wheelRet = null;
+    if (cfg.autoCenter && !wheelTouching && wheelAngle !== 0) {
+      wheelAngle += (0 - wheelAngle) * (1 - Math.pow(0.5, dt / 70));
+      if (Math.abs(wheelAngle) < 0.05) wheelAngle = 0;
+    }
+  } else if (cfg.autoCenter && !wheelTouching && Math.abs(wheelAngle) > 0.01 && !wheelReturnHeldAtZero()) {
+    // 卡车模式：按「方向盘回正速度」平滑弹回中间；自动模式按车速区间决定回正时间，0 km/h 不回正
+    if (!wheelRet) startWheelReturn(now);
+    if (wheelRet) {
+      const k = clamp((now - wheelRet.t0) / wheelRet.dur, 0, 1);
+      const e = 1 - Math.pow(1 - k, 3);
+      wheelAngle = wheelRet.a0 * (1 - e);
+      if (k >= 1) { wheelAngle = 0; wheelRet = null; }
+    }
+  } else {
+    wheelRet = null;
   }
   // 可变转向比随车速平滑变化（约 0.18s 时间常数，避免速度跳变时手感突兀）
   const ratioTarget = targetSteerRatio();
@@ -3197,6 +3537,37 @@ function syncSettingsUI() {
   $('varMaxVal').textContent = (+cfg.varMax).toFixed(2);
   $('varMaxRow').classList.toggle('off', !cfg.varRatio);
   $('autoCenter').checked = !!cfg.autoCenter;
+  {
+    const truck = isTruckMode();
+    const wb = cfg.wheelBack === 'auto' ? 'auto' : String(+cfg.wheelBack || 1);
+    const wbVal = $('wheelBackVal');
+    if (wbVal) wbVal.textContent = wb === 'auto' ? '自动' : ((+wb) + 's');
+    document.querySelectorAll('#wheelBackSeg button').forEach((b) => {
+      b.classList.toggle('on', String(b.dataset.v) === wb);
+    });
+    const wbRow = $('wheelBackRow');
+    if (wbRow) {
+      wbRow.classList.toggle('off', !cfg.autoCenter);
+      wbRow.classList.toggle('hidden', !truck);   // 非卡车模式：隐藏本构建新增设置，保持原作者界面
+    }
+    const autoBox = $('wheelBackAutoBox');
+    if (autoBox) autoBox.classList.toggle('hidden', !truck || wb !== 'auto');
+    const ac = normalizeWheelBackAuto(cfg.wheelBackAuto);
+    const setIn = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.value = String(v); };
+    setIn('wbMinSec', ac.minSec);
+    setIn('wbMaxSec', ac.maxSec);
+    ac.bands.forEach((b, i) => {
+      setIn('wbFrom' + i, b.from);
+      setIn('wbTo' + i, b.to);
+      setIn('wbSec' + i, b.sec);
+    });
+    const lk = $('lookBackLabel');
+    if (lk) lk.textContent = truck ? '视野回正速度' : '松手回正速度';
+    const ud = $('uiLayoutDesc');
+    if (ud) ud.textContent = truck
+      ? '顶部栏、方向盘、仪表盘、信息卡片、视野、换挡、踏板…大模块可拖动 / 缩放；按键小部件（功能按键区与方向盘上方四键的每个键、转向灯、巡航加减速、回正按钮、信息卡片）可单独选中拖动 / 缩放，顶部还可展开滑块精细微调，自动保存'
+      : '顶部栏、方向盘、仪表盘、按键区、视野、换挡、踏板…每一块都可拖动 / 缩放，顶部还可展开滑块精细微调，自动保存';
+  }
   $('lookSens').value = cfg.lookSens;
   $('lookSensVal').textContent = (+cfg.lookSens).toFixed(1);
   $('lookBackVal').textContent = (+cfg.lookBack).toFixed(+cfg.lookBack === Math.round(+cfg.lookBack) ? 0 : 1);
@@ -3230,13 +3601,16 @@ function syncSettingsUI() {
 
 function applyPreset(p) {
   cfg.preset = p.id;
+  cfg.presetBase = p.id;
   cfg.lock = p.lock;
   cfg.deadzone = p.deadzone;
   cfg.curve = p.curve;
   cfg.pedalCurve = p.pedalCurve;
   wheelAngle = clamp(wheelAngle, -cfg.lock / 2, cfg.lock / 2);
+  wheelRet = null;
   saveCfg();
   syncSettingsUI();
+  applyUiLayout();
   closeSheets();
   toast('已切换预设：' + p.name);
 }
@@ -3594,7 +3968,10 @@ function closeSheets() {
 }
 
 function markCustom() {
-  if (cfg.preset !== 'custom') cfg.preset = 'custom';
+  if (cfg.preset !== 'custom') {
+    cfg.presetBase = cfg.preset;
+    cfg.preset = 'custom';
+  }
 }
 function bindSettings() {
   $('presetBtn').addEventListener('click', () => openSheet($('presetSheet')));
@@ -3739,9 +4116,49 @@ function bindSettings() {
 
   $('autoCenter').addEventListener('change', (e) => {
     cfg.autoCenter = e.target.checked;
+    if (cfg.autoCenter) { if (isTruckMode() && !wheelTouching && Math.abs(wheelAngle) > 0.01) startWheelReturn(performance.now()); }
+    else { wheelRet = null; }
     saveCfg();
     syncSettingsUI();
   });
+  // 方向盘松手回正速度：自动（按车速）/ 0.5s / 1s / 2s / 3s / 5s
+  document.querySelectorAll('#wheelBackSeg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      cfg.wheelBack = b.dataset.v === 'auto' ? 'auto' : (+b.dataset.v || 1);
+      saveCfg();
+      syncSettingsUI();
+      restartWheelReturn();
+      toast('方向盘回正速度：' + b.textContent);
+    });
+  });
+  // 自动回正曲线：回正时间上下限 + 每个速度区间的回正秒数（仅卡车模式生效）
+  const bindWbChange = (id, fn) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('change', () => {
+      const cur = normalizeWheelBackAuto(cfg.wheelBackAuto);
+      fn(cur, el.value);
+      cfg.wheelBackAuto = normalizeWheelBackAuto(cur);
+      saveCfg();
+      syncSettingsUI();
+      restartWheelReturn();
+    });
+  };
+  bindWbChange('wbMinSec', (cur, v) => {
+    cur.minSec = +clamp(+v || cur.minSec, 0.1, 10).toFixed(2);
+    if (cur.maxSec < cur.minSec) cur.maxSec = cur.minSec;
+  });
+  bindWbChange('wbMaxSec', (cur, v) => {
+    cur.maxSec = +clamp(+v || cur.maxSec, cur.minSec, 15).toFixed(2);
+  });
+  for (let i = 0; i < 3; i++) {
+    [['wbFrom', 'from'], ['wbTo', 'to'], ['wbSec', 'sec']].forEach(([pre, field]) => {
+      bindWbChange(pre + i, (cur, v) => {
+        if (!cur.bands[i]) return;
+        cur.bands[i][field] = Number(v);
+      });
+    });
+  }
 
   // 可变转向比（全局设置，不随预设重置）
   $('varRatio').addEventListener('change', (e) => {
@@ -3933,6 +4350,7 @@ function bindSettings() {
   function doResetCfg() {
     cfg = defaultCfg();
     wheelAngle = 0;
+    wheelRet = null;
     gear = 'N'; gearManualUntil = 0; syncGearUI(false);
     lookX = 0; lookY = 0; lookRet = null;
     gyroLookX = gyroLookY = 0; gyroSteerVal = 0;
@@ -3943,6 +4361,8 @@ function bindSettings() {
     applyTheme();
     applyBackground();
     saveCfg();
+    applyUiLayout();
+    if (uiEdit) { rebuildUiTargetOptions(); syncUiFine(); }
     syncSettingsUI();
     syncKeymap();
     renderKeymapSheet();

@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 # Windows 下不弹出黑色控制台窗口
@@ -121,11 +122,45 @@ def adb_reverse(port: int, serial: str = "", adb: str = "") -> tuple[bool, str]:
     adb = adb or find_adb()
     if not adb:
         return False, "未找到内置 adb.exe"
+    def authorized() -> list[dict[str, str]]:
+        return [d for d in adb_devices(adb) if d.get("state") == "device"]
+    auth = authorized()
+    if not auth:
+        # 常见坑：Android Studio / scrcpy 等留下的旧 adb 服务占着 5037 端口，内置 adb 直接复用它后
+        # 找不到新插入的手机（adb.exe: no devices/emulators found）。用内置 adb 重启一次服务再检测。
+        restart_adb_server(adb)
+        auth = authorized()
+    if not auth:
+        devs = adb_devices(adb)
+        if any(d.get("state") == "unauthorized" for d in devs):
+            return False, "手机已连接但尚未授权 USB 调试：请在手机弹窗点「允许 USB 调试」（建议勾选「一律允许」），然后重试。"
+        return False, ("未检测到已开启 USB 调试的手机。\n\n"
+                       "请依次确认：\n"
+                       "1) 手机已解锁，开发者选项 → 打开「USB 调试」（小米 / 红米还需打开「USB 调试（安全设置）」）；\n"
+                       "2) 使用支持数据传输的 USB 数据线连接电脑，手机弹窗点「允许」；\n"
+                       "3) 重新点「一键建立 USB 直连」。\n\n"
+                       "如果不想开 USB 调试，请用上方「① USB 网络共享」。")
+    if not serial:
+        serial = str(auth[0].get("serial") or "")
     args = (["-s", serial] if serial else []) + ["reverse", f"tcp:{port}", f"tcp:{port}"]
     rc, text = _run_adb(adb, args, timeout=6.0)
     if rc == 0:
         return True, text or f"已建立 USB 直连：127.0.0.1:{port}"
     return False, text or "adb reverse 失败"
+
+
+def restart_adb_server(adb: str = "") -> None:
+    """用指定 adb 重启本机 adb 服务（清掉其他版本 adb 留下的旧服务 / 卡死的传输状态）。"""
+    adb = adb or find_adb()
+    if not adb:
+        return
+    try:
+        _run_adb(adb, ["kill-server"], timeout=5.0)
+        time.sleep(0.35)
+        _run_adb(adb, ["start-server"], timeout=10.0)
+        time.sleep(0.45)
+    except Exception:
+        pass
 
 
 def adb_reverse_remove(port: int, serial: str = "", adb: str = "") -> None:

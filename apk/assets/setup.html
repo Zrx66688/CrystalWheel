@@ -267,10 +267,12 @@ body{
 
     <div class="err" id="err"></div>
 
+    <button class="usb-quick" id="fillCodeBtn" type="button">一键填入配对码（从已发现的电脑获取，或读取手机剪贴板）</button>
+
     <button class="go" id="go" type="button">开 始 驾 驶</button>
 
     <div class="hint">
-      电脑端 <b>CrystalWheel.exe</b> 面板上能看到<b>配对码</b>，地址会自动填入。<br>
+      电脑端 <b>CrystalWheel.exe</b> 面板上能看到<b>配对码</b>；点上方搜到的电脑会同时填入地址与配对码，也可点「一键填入配对码」。<br>
       只需配对一次，以后打开 App 自动连接；不想用 Wi-Fi 可切上方「USB 数据线」。
     </div>
   </div>
@@ -323,7 +325,9 @@ body{
             <li><b>转向死区 / 转向曲线</b>：死区越小越跟手；曲线 1.00 为线性。</li>
             <li><b>踏板曲线</b>：1.00 为线性。</li>
             <li><b>视野灵敏度</b>：越大拖一点转得越多。</li>
-            <li><b>松手回正速度</b>：松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
+<li><b>方向盘回正速度（仅卡车模式）</b>：自动——按车速区间回正，默认车速越快回正越慢、0 km/h 不回正，区间与上下限可自定义；也可固定 0.5s / 1s / 2s / 3s / 5s；关闭「松手自动回正」则保持方向。</li>
+            <li><b>视野回正速度</b>：视野操控松手后 0.5s / 1s / 2s / 3s / 5s 内平滑回到正前方。</li>
+<li><b>界面布局（仅卡车模式）</b>：大模块可单独调整；「功能按键区」「方向盘上方四键」里的每个小按键以及转向灯、巡航加减速、回正按钮、信息卡片都可单独选中拖动；拖右下角圆点等比缩放，精细调节里可分别调整宽度与高度；新增或删除自定义按键不会重置已调好的布局；其它模式保持原作者界面。</li>
             <li><b>方向反转</b>：进游戏发现左右或上下相反时勾选。</li>
           </ul>
         </div>
@@ -332,7 +336,7 @@ body{
           <ul class="tut-list">
             <li><b>键盘快捷键</b>：双闪 / 雨刷 / 喇叭 / 手刹 / 视角 / 换挡 / 定速巡航走欧卡2 默认键盘快捷键，游戏窗口需保持焦点；改过键位请改回默认。</li>
             <li><b>仪表数据</b>：来自随附的 <code>scs-telemetry.dll</code>，程序会自动安装到游戏 <code>bin/win_x64/plugins/</code>，首次需重启一次欧卡2。</li>
-            <li><b>存档还原</b>：视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；键盘兼容模式下视野不可用。</li>
+<li><b>存档还原</b>：视野操控会临时改写当前存档的视角 / TrackIR 映射，退出程序自动还原；检测到 opentrack / TrackIR 等头部追踪软件运行时不会占用 TrackIR 轴，保留头部追踪；键盘兼容模式下视野不可用。</li>
           </ul>
         </div>
       </div>
@@ -356,6 +360,7 @@ body{
   let retryTimer = null;
   let usbMode = false;
   let defaultPort = 8443;
+  let fillCodePending = false;
 
   const hasBridge = !!(window.PW && typeof window.PW.connect === 'function');
 
@@ -376,12 +381,12 @@ body{
   }
 
   function chipList() {
-    if (!usbMode) return found.map(s => ({name: s.name || '电脑', ip: s.ip, https_port: s.https_port}));
+    if (!usbMode) return found.map(s => ({name: s.name || '电脑', ip: s.ip, https_port: s.https_port, pair: s.pair || ''}));
     const out = [];
     found.forEach(s => {
       if (s.https_port) defaultPort = s.https_port;
       const us = Array.isArray(s.usb_ips) ? s.usb_ips : [];
-      us.forEach(ip => out.push({name: (s.name || '电脑') + ' · USB', ip: ip, https_port: s.https_port}));
+      us.forEach(ip => out.push({name: (s.name || '电脑') + ' · USB', ip: ip, https_port: s.https_port, pair: s.pair || ''}));
     });
     return out;
   }
@@ -397,14 +402,15 @@ body{
       t.textContent = s.name + ' · ' + s.ip + ':' + s.https_port;
       b.appendChild(t);
       const sm = document.createElement('small');
-      sm.textContent = '点一下填入地址';
+      sm.textContent = s.pair ? '点一下填入地址和配对码' : '点一下填入地址';
       b.appendChild(sm);
       b.addEventListener('click', () => {
         addrEl.value = s.ip + ':' + s.https_port;
+        if (s.pair) codeEl.value = String(s.pair).toUpperCase();
         chipsEl.querySelectorAll('.chip').forEach((c) => c.classList.remove('on'));
         b.classList.add('on');
         setErr('');
-        codeEl.focus();
+        if (s.pair) goEl.focus(); else codeEl.focus();
       });
       chipsEl.appendChild(b);
     });
@@ -420,16 +426,28 @@ body{
   window.onPwDiscovered = (arr) => {
     found = Array.isArray(arr) ? arr : [];
     const list = chipList();
+    const pairHit = list.find((s) => s.pair);
     if (list.length) {
-      setStatus('ok', '已发现 ' + list.length + ' 个地址，已自动填入');
-      renderChips();
       if (!addrEl.value.trim()) {
         addrEl.value = list[0].ip + ':' + list[0].https_port;
       }
+      if (pairHit && (!codeEl.value.trim() || fillCodePending)) {
+        codeEl.value = String(pairHit.pair).toUpperCase();
+      }
+      if (fillCodePending) {
+        fillCodePending = false;
+        if (pairHit) setStatus('ok', '已发现电脑并填入配对码，可以开始驾驶了');
+        else setStatus('bad', '已发现电脑但没拿到配对码：请确认电脑端是新版，或手动输入 / 读取剪贴板');
+      } else {
+        setStatus('ok', '已发现 ' + list.length + ' 个地址' + (pairHit ? '和配对码' : '') + '，已自动填入');
+      }
+      renderChips();
     } else if (usbMode && found.length) {
+      fillCodePending = false;
       setStatus('bad', '电脑已启动，但没检测到 USB 网卡：请在手机打开「USB 网络共享」，或点上方填入 ADB 直连地址');
       renderChips();
     } else {
+      fillCodePending = false;
       setStatus('bad', usbMode
         ? '没搜到 USB 连接的电脑：插好数据线并打开「USB 网络共享」，或点上方 ADB 直连'
         : '没搜到电脑：确认电脑端已启动、手机与电脑在同一 Wi-Fi');
@@ -479,6 +497,51 @@ body{
   [addrEl, codeEl].forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); }));
   goEl.addEventListener('click', submit);
   $('retry').addEventListener('click', (e) => { e.stopPropagation(); discover(); });
+
+  function clipboardCode() {
+    try {
+      if (window.PW && typeof window.PW.clipboardText === 'function') {
+        const t = String(window.PW.clipboardText() || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (/^[A-Z0-9]{4,12}$/.test(t)) return t;
+      }
+    } catch (_) {}
+    return '';
+  }
+  $('fillCodeBtn').addEventListener('click', () => {
+    const hit = chipList().find((s) => s.pair);
+    if (hit) {
+      codeEl.value = String(hit.pair).toUpperCase();
+      setErr('');
+      setStatus('ok', '已填入配对码，可以开始驾驶了');
+      goEl.focus();
+      return;
+    }
+    const clip = clipboardCode();
+    if (clip) {
+      codeEl.value = clip;
+      setErr('');
+      setStatus('ok', '已从剪贴板填入配对码');
+      goEl.focus();
+      return;
+    }
+    fillCodePending = true;
+    setErr('');
+    setStatus('searching', '正在向电脑获取配对码…');
+    discover();
+    setTimeout(() => {
+      if (!fillCodePending) return;
+      fillCodePending = false;
+      const c2 = clipboardCode();
+      if (c2) {
+        codeEl.value = c2;
+        setErr('');
+        setStatus('ok', '已从剪贴板填入配对码');
+        goEl.focus();
+      } else {
+        setStatus('bad', '没拿到配对码：请确认电脑端已启动且是新版，或把电脑端显示的配对码复制到手机剪贴板后重试');
+      }
+    }, 2800);
+  });
 
   function setMode(usb) {
     usbMode = !!usb;

@@ -1392,6 +1392,22 @@ body.layout-edit #app .act:hover{border-style:solid}
 [data-uie="throttle"]{transform:translate(var(--uie-throttle-x,0px),var(--uie-throttle-y,0px)) scale(var(--uie-throttle-s,1))}
 body.gyro-steer [data-uie="throttle"]{transform:translate(calc(var(--uie-throttle-x,0px) - var(--thr-x,0px)),var(--uie-throttle-y,0px)) scale(var(--uie-throttle-s,1))}
 body.ui-custom .dash,body.ui-editing .dash{overflow:visible}
+body.ui-custom .actions,body.ui-editing .actions{overflow:visible!important}
+/* 卡车模式：自动回正曲线设置（速度区间 + 上下限） */
+#wheelBackAutoBox{margin-top:5px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--s0)}
+#wheelBackAutoBox.hidden{display:none}
+#wheelBackRow.hidden{display:none}
+#wheelBackRow.off{opacity:.45}
+#wheelBackAutoBox .wb-bounds{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 4px;font-size:11px;color:var(--text2)}
+#wheelBackAutoBox .wb-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:4px 0;font-size:11px;color:var(--text2)}
+#wheelBackAutoBox .wb-lbl{font-weight:600;color:var(--text2);min-width:34px}
+#wheelBackAutoBox .wb-in{display:inline-flex;align-items:center;gap:3px}
+#wheelBackAutoBox input[type=number]{width:54px;height:26px;background:var(--s2);color:var(--text);border:1px solid var(--line2);border-radius:6px;font-size:11px;text-align:center;padding:0 3px;box-sizing:border-box;-moz-appearance:textfield}
+#wheelBackAutoBox input[type=number]::-webkit-outer-spin-button,#wheelBackAutoBox input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+/* 内部小按键 / 小组件：独立位移与缩放（用 translate/scale 独立属性，不覆盖 .act.down 的按下动画 transform） */
+[data-uie^="act:"],[data-uie^="btn:"],[data-uie^="cc:"],[data-uie^="tile:"]{transform-origin:center center}
+body.ui-editing [data-uie^="act:"]>.uie-resize,body.ui-editing [data-uie^="btn:"]>.uie-resize,body.ui-editing [data-uie^="cc:"]>.uie-resize,body.ui-editing [data-uie^="tile:"]>.uie-resize{width:20px;height:20px;font-size:11px;right:1px;bottom:1px}
+body.ui-editing [data-uie^="act:"].uie-sel::after,body.ui-editing [data-uie^="btn:"].uie-sel::after,body.ui-editing [data-uie^="cc:"].uie-sel::after,body.ui-editing [data-uie^="tile:"].uie-sel::after{font-size:9px;padding:0 6px;top:-2px}
 
 .ui-edit-bar{
   position:fixed;left:50%;top:0;transform:translateX(-50%);z-index:80;
